@@ -1,0 +1,42 @@
+name: Deploy ke VPS
+
+# Otomatis setiap ada perubahan masuk ke main (mis. PR di-merge),
+# atau manual dari tab Actions > Deploy ke VPS > Run workflow.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Siapkan SSH key
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_HOST" ]; then
+            echo "::error::Secret VPS_SSH_KEY / VPS_HOST belum diisi (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Jalankan update di VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        # Key ini di VPS dibatasi (command=...) hanya bisa menjalankan update.sh
+        run: ssh -i ~/.ssh/deploy_key -o BatchMode=yes root@"$VPS_HOST" deploy | tee deploy.log
+
+      - name: Pastikan versi terpasang
+        run: |
+          grep -q "^DEPLOY_OK " deploy.log || { echo "::error::Update di VPS tidak selesai, lihat log langkah sebelumnya"; exit 1; }
+          curl -fsS --retry 5 --retry-delay 3 https://deklarasiku.web.id/api/health
