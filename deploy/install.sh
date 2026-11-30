@@ -3,7 +3,7 @@
 #  Instalasi otomatis System Approval Bintang Motor di Ubuntu 22.04 / 24.04
 #  Jalankan sebagai root:
 #     bash install.sh
-#  Opsional (domain + SSL gratis):
+#  Opsional (domain + SSL gratis, EMAIL boleh kosong):
 #     DOMAIN=approval.domainanda.com EMAIL=admin@domainanda.com bash install.sh
 #  Aman dijalankan ulang: dipakai juga untuk UPDATE ke versi terbaru.
 # =============================================================================
@@ -128,10 +128,11 @@ ufw allow OpenSSH >/dev/null
 ufw allow 'Nginx Full' >/dev/null
 ufw --force enable >/dev/null
 
-if [ -n "$DOMAIN" ] && [ -n "$EMAIL" ]; then
+if [ -n "$DOMAIN" ]; then
   log "SSL Let's Encrypt untuk $DOMAIN"
   apt-get install -y certbot python3-certbot-nginx
-  certbot --nginx -d "$DOMAIN" -m "$EMAIL" --agree-tos --non-interactive --redirect || echo "SSL gagal: pastikan DNS $DOMAIN sudah mengarah ke IP VPS ini, lalu jalankan ulang."
+  if [ -n "$EMAIL" ]; then CB_MAIL=(-m "$EMAIL"); else CB_MAIL=(--register-unsafely-without-email); fi
+  certbot --nginx -d "$DOMAIN" "${CB_MAIL[@]}" --agree-tos --non-interactive --redirect || echo "SSL gagal: pastikan DNS $DOMAIN sudah mengarah ke IP VPS ini, lalu jalankan ulang."
 fi
 
 # Backup harian jam 02:00
