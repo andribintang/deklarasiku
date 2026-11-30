@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Fuse from 'fuse.js';
-import { Download, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { Download, PencilLine, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../lib/api';
 import { exportExcel } from '../lib/excel';
@@ -22,11 +22,16 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
   const [busy, setBusy] = useState(false);
   const canWrite = !!user && def.writeRoles.includes(user.role);
   const canDelete = !!user && def.deleteRoles.includes(user.role);
+  const isSuper = user?.role === 'SUPER_ADMIN';
+  const [sel, setSel] = useState<(string | number)[]>([]);
+  const [bulk, setBulk] = useState<null | 'edit' | 'delete'>(null);
+  const [bulkField, setBulkField] = useState('');
+  const [bulkValue, setBulkValue] = useState('');
 
   const load = useCallback(() => {
     api.get(`/master/${def.key}`).then((r) => setRows(r.data)).catch((e) => { toast.error(errMsg(e)); setRows([]); });
   }, [def.key, toast]);
-  useEffect(() => { setRows(null); load(); }, [load]);
+  useEffect(() => { setRows(null); setSel([]); load(); }, [load]);
 
   const fuse = useMemo(() => new Fuse(rows || [], { keys: def.fields.map((f) => f.name).concat('cabang_name'), threshold: 0.3 }), [rows, def]);
   const shown = q ? fuse.search(q).map((r) => r.item) : rows || [];
@@ -115,6 +120,46 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
     }
   };
 
+  const openBulkEdit = () => {
+    const f = def.fields[0];
+    setBulkField(f.name);
+    setBulkValue(f.default !== undefined ? String(f.default) : '');
+    setBulk('edit');
+  };
+
+  const bulkReport = (done: number, failed: { reason: string }[], verb: string) => {
+    if (done) toast.success(`${done} data ${verb}`);
+    if (failed.length) {
+      const reasons = [...new Set(failed.map((f) => f.reason))].join(', ');
+      toast.error(`${failed.length} data gagal ${verb}: ${reasons}`);
+    }
+  };
+
+  const runBulk = async () => {
+    setBusy(true);
+    try {
+      if (bulk === 'edit') {
+        const r = await api.post(`/master/${def.key}/_bulk-update`, { ids: sel, field: bulkField, value: bulkValue });
+        bulkReport(r.data.updated, r.data.failed, 'diubah');
+      } else {
+        const r = await api.post(`/master/${def.key}/_bulk-delete`, { ids: sel });
+        bulkReport(r.data.deleted, r.data.failed, 'dihapus');
+      }
+      clearLookupCache();
+      setBulk(null);
+      setSel([]);
+      load();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bulkF = def.fields.find((f) => f.name === bulkField);
+  const selRows = (rows || []).filter((r) => sel.includes(r.id));
+  const labelField = def.fields[0];
+
   const blank = () => Object.fromEntries(def.fields.filter((f) => f.default !== undefined).map((f) => [f.name, f.default]));
 
   return (
@@ -145,6 +190,16 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
         rowKey={(r) => r.id}
         searchable={false}
         exportName={def.key}
+        selection={isSuper ? { selected: sel, onChange: setSel } : undefined}
+        actions={
+          isSuper && sel.length > 0 ? (
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant="secondary" onClick={openBulkEdit}><PencilLine className="h-4 w-4" /> Edit massal</Button>
+              <Button size="sm" variant="danger" onClick={() => setBulk('delete')}><Trash2 className="h-4 w-4" /> Hapus massal</Button>
+              <button title="Batalkan pilihan" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => setSel([])}><X className="h-4 w-4" /></button>
+            </div>
+          ) : undefined
+        }
         filters={
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
@@ -164,6 +219,34 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
             </div>
           ))}
         </div>
+      </Modal>
+      <Modal open={bulk === 'edit'} onClose={() => setBulk(null)} title={`Edit massal ${def.title}`} size="md"
+        footer={<><Button variant="secondary" onClick={() => setBulk(null)}>Batal</Button><Button loading={busy} onClick={runBulk}>Terapkan ke {sel.length} data</Button></>}>
+        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Pilih satu kolom, lalu isi nilai baru. Nilai ini akan menggantikan isi kolom tersebut pada <b>{sel.length}</b> data yang dipilih.</p>
+        <div className="grid grid-cols-1 gap-3">
+          <div>
+            <label className="label">Kolom yang diubah</label>
+            <select className="input" value={bulkField} onChange={(e) => { const f = def.fields.find((x) => x.name === e.target.value)!; setBulkField(f.name); setBulkValue(f.default !== undefined ? String(f.default) : ''); }}>
+              {def.fields.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
+            </select>
+          </div>
+          {bulkF && (
+            <div>
+              <label className="label">Nilai baru {bulkF.required && <span className="text-red-500">*</span>}</label>
+              <FieldInput key={bulkF.name} field={bulkF} value={bulkValue} onChange={(v) => setBulkValue(v == null ? '' : String(v))}
+                options={bulkF.name === 'cabang_id' ? cabangOpts : undefined} />
+              {!bulkF.required && <p className="mt-1 text-xs text-slate-500">Biarkan kosong untuk mengosongkan kolom ini.</p>}
+            </div>
+          )}
+        </div>
+      </Modal>
+      <Modal open={bulk === 'delete'} onClose={() => setBulk(null)} title={`Hapus ${sel.length} data ${def.title}?`} size="md"
+        footer={<><Button variant="secondary" onClick={() => setBulk(null)}>Batal</Button><Button variant="danger" loading={busy} onClick={runBulk}>Hapus {sel.length} data</Button></>}>
+        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Data yang dihapus tidak bisa dikembalikan. Data yang masih dipakai transaksi lain akan dilewati.</p>
+        <ul className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm dark:border-slate-700 dark:bg-slate-800">
+          {selRows.slice(0, 100).map((r) => <li key={r.id} className="truncate py-0.5">{String(r[labelField.name] ?? r.id)}</li>)}
+          {selRows.length > 100 && <li className="py-0.5 text-slate-500">dan {selRows.length - 100} data lainnya</li>}
+        </ul>
       </Modal>
     </div>
   );
