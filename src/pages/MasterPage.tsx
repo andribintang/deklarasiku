@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Fuse from 'fuse.js';
-import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../lib/api';
 import { exportExcel } from '../lib/excel';
@@ -8,7 +8,8 @@ import { MASTERS } from '../../shared/masters';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import { clearLookupCache, displayValue, FieldInput } from '../components/FieldInput';
-import { Button, Empty, Modal, PageHeader, Spinner, useToast } from '../components/ui';
+import { Button, Modal, PageHeader, useToast } from '../components/ui';
+import DataTable, { type Column } from '../components/DataTable';
 
 export default function MasterPage({ masterKey }: { masterKey: string }) {
   const def = MASTERS[masterKey];
@@ -27,7 +28,6 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
   }, [def.key, toast]);
   useEffect(() => { setRows(null); load(); }, [load]);
 
-  const listFields = def.fields.filter((f) => f.list);
   const fuse = useMemo(() => new Fuse(rows || [], { keys: def.fields.map((f) => f.name).concat('cabang_name'), threshold: 0.3 }), [rows, def]);
   const shown = q ? fuse.search(q).map((r) => r.item) : rows || [];
   const cabangOpts = cabang.map((c) => ({ value: c.id, label: c.name }));
@@ -38,6 +38,41 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
     if (f.type === 'file') return r[f.name] ? <a href={r[f.name]} target="_blank" rel="noreferrer" className="text-brand-700 underline">Lihat</a> : '-';
     return displayValue(f, r[f.name]);
   };
+
+  const columns = useMemo<Column<any>[]>(() => {
+    const cols: Column<any>[] = def.fields.map((f) => ({
+      key: f.name,
+      header: f.label,
+      hidden: !f.list,
+      align: f.type === 'money' || f.type === 'number' ? 'right' : undefined,
+      value: (r: any) => (f.name === 'cabang_id' ? r.cabang_name || 'Semua' : f.boolean ? (Number(r[f.name]) ? 'Ya' : 'Tidak') : r[f.name]),
+      render: (r: any) =>
+        f.boolean ? (
+          <span className={Number(r[f.name]) ? 'rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300'}>
+            {Number(r[f.name]) ? 'Ya' : 'Tidak'}
+          </span>
+        ) : (
+          show(f, r)
+        ),
+    }));
+    if (cols[0]) cols[0].className = 'font-medium';
+    if (canWrite || canDelete)
+      cols.push({
+        key: '__aksi',
+        header: '',
+        sortable: false,
+        noExport: true,
+        align: 'right',
+        render: (r: any) => (
+          <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+            {canWrite && <button title="Ubah" className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800" onClick={() => setEdit({ ...r })} aria-label="Ubah"><Pencil className="h-4 w-4" /></button>}
+            {canDelete && <button title="Hapus" className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" onClick={() => remove(r)} aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>}
+          </div>
+        ),
+      });
+    return cols;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [def, canWrite, canDelete]);
 
   const save = async () => {
     setBusy(true);
@@ -102,25 +137,22 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
           </>
         }
       />
-      <input className="input mb-3 max-w-sm" placeholder="Cari (toleran salah ketik)..." value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="card overflow-x-auto">
-        {!rows ? <Spinner /> : shown.length === 0 ? <Empty /> : (
-          <table className="tbl">
-            <thead><tr>{listFields.map((f) => <th key={f.name}>{f.label}</th>)}<th /></tr></thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.id}>
-                  {listFields.map((f) => <td key={f.name} className={f.type === 'money' ? 'text-right' : ''}>{show(f, r)}</td>)}
-                  <td className="whitespace-nowrap text-right">
-                    {canWrite && <button className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => setEdit({ ...r })} aria-label="Ubah"><Pencil className="h-4 w-4" /></button>}
-                    {canDelete && <button className="rounded p-1.5 text-red-500 hover:bg-red-50" onClick={() => remove(r)} aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <DataTable
+        key={def.key}
+        id={`master_${def.key}`}
+        rows={rows === null ? null : shown}
+        columns={columns}
+        rowKey={(r) => r.id}
+        searchable={false}
+        exportName={def.key}
+        filters={
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
+            <input className="input h-8 py-1 pl-8 text-sm" placeholder="Cari (toleran salah ketik)..." value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        }
+        onRowClick={canWrite ? (r) => setEdit({ ...r }) : undefined}
+      />
       <Modal open={!!edit} onClose={() => setEdit(null)} title={`${edit?.id ? 'Ubah' : 'Tambah'} ${def.title}`} size="md"
         footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Batal</Button><Button loading={busy} onClick={save}>Simpan</Button></>}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

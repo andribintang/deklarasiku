@@ -51,7 +51,7 @@ export default function DailyReport() {
       <PageHeader title="Laporan Harian Pengeluaran" subtitle="Gabungan Deklarasi Bengkel & Jasa Pihak Ke-3"
         actions={<Button variant="secondary" onClick={() => setExp({ period: f.period, from: f.from || '', to: f.to || '', cabang_id: f.cabang_id, status: f.status })}><Download className="h-4 w-4" /> Export Excel</Button>} />
       <Filters value={f} onChange={setF} />
-      <div className="card overflow-x-auto">
+      <div className="card max-h-[70vh] overflow-auto">
         {!rows ? <Spinner /> : !days.length ? <Empty /> : (
           <table className="tbl">
             <thead><tr><th /><th>Tanggal</th><th>Jumlah Item</th><th className="text-right">Bengkel</th><th className="text-right">Pihak Ke-3</th><th className="text-right">Total</th></tr></thead>
@@ -75,6 +75,18 @@ export default function DailyReport() {
                 );
               })}
             </tbody>
+            <tfoot>
+              {(() => {
+                const ok = days.flatMap(([, l]) => l).filter((x) => x.is_approved);
+                const sum = (j?: string) => ok.filter((x) => !j || x.jenis === j).reduce((s, x) => s + Number(x.total), 0);
+                return (
+                  <tr>
+                    <td /><td>Total ({days.length} hari)</td><td>{days.reduce((n, [, l]) => n + l.length, 0)}</td>
+                    <td className="whitespace-nowrap text-right">{formatCurrency(sum('BENGKEL'))}</td><td className="whitespace-nowrap text-right">{formatCurrency(sum('PIHAK KE-3'))}</td><td className="whitespace-nowrap text-right">{formatCurrency(sum())}</td>
+                  </tr>
+                );
+              })()}
+            </tfoot>
           </table>
         )}
       </div>

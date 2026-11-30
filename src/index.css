@@ -14,6 +14,7 @@
 html, body, #root { height: 100%; }
 body { @apply bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 antialiased; }
 
+@layer components {
 .input {
   @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition
     focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:bg-slate-100 disabled:text-slate-500
@@ -21,10 +22,14 @@ body { @apply bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 
 }
 .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400; }
 .card { @apply rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900; }
-.tbl { @apply w-full text-sm; }
-.tbl th { @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400; }
-.tbl td { @apply border-b border-slate-100 px-3 py-2 align-top dark:border-slate-800; }
-.tbl tbody tr:hover { @apply bg-slate-50 dark:bg-slate-800/40; }
+.tbl { @apply w-full border-separate border-spacing-0 text-sm; }
+.tbl th { @apply sticky top-0 z-[1] whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-400; }
+.tbl td { @apply border-b border-slate-100 px-3 py-2.5 align-middle dark:border-slate-800; }
+.tbl tbody tr:nth-child(even) { @apply bg-slate-50/50 dark:bg-slate-800/20; }
+.tbl tbody tr { @apply transition-colors; }
+.tbl tbody tr:hover { @apply bg-brand-50/60 dark:bg-slate-800/60; }
+.tbl tfoot td { @apply border-t-2 border-b-0 border-slate-200 bg-slate-50 font-semibold dark:border-slate-700 dark:bg-slate-800; }
+}
 
 @media print {
   .no-print { display: none !important; }
