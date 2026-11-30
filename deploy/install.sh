@@ -14,7 +14,7 @@ REPO=${REPO:-https://github.com/andribintang/deklarasiku.git}
 BRANCH=${BRANCH:-main}
 DOMAIN=${DOMAIN:-}
 EMAIL=${EMAIL:-}
-PORT=${PORT:-3000}
+PORT=${PORT:-}
 DB_NAME=bintang_approval
 DB_USER=bintang
 
@@ -45,13 +45,30 @@ else
 fi
 cd "$APP_DIR"
 
+# Port: pakai yang tersimpan di .env, atau cari port bebas mulai 3000
+if [ -z "$PORT" ] && [ -f .env ]; then PORT=$(grep -E '^PORT=' .env | cut -d= -f2); fi
+if [ -z "$PORT" ]; then
+  PORT=3000
+  while ss -tln | awk '{print $4}' | grep -qE "[:.]$PORT$"; do PORT=$((PORT + 1)); done
+fi
+echo "Port aplikasi: $PORT"
+
+# Akses admin MySQL: socket root, atau akun maintenance Debian/Ubuntu, atau MYSQL_ROOT_PASSWORD
+mysql_admin() {
+  if mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then mysql -uroot "$@";
+  elif [ -r /etc/mysql/debian.cnf ] && mysql --defaults-file=/etc/mysql/debian.cnf -e 'SELECT 1' >/dev/null 2>&1; then mysql --defaults-file=/etc/mysql/debian.cnf "$@";
+  elif [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$@";
+  else echo "Tidak bisa login admin MySQL. Jalankan ulang dengan MYSQL_ROOT_PASSWORD=... di depan perintah." >&2; exit 1; fi
+}
+
 FIRST_INSTALL=0
 if [ ! -f .env ]; then
   FIRST_INSTALL=1
   log "4/8 Membuat database MySQL & file .env"
-  DB_PASS=$(openssl rand -hex 16)
+  # Memenuhi validate_password (huruf besar, kecil, angka, simbol)
+  DB_PASS="Bm$(openssl rand -hex 12)#9Q"
   ADMIN_PASS=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)
-  mysql -uroot <<SQL
+  mysql_admin <<SQL
 CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
 ALTER USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
@@ -79,6 +96,7 @@ ENV
 else
   log "4/8 File .env sudah ada, dipakai apa adanya"
   if [ -n "$DOMAIN" ]; then sed -i "s#^APP_URL=.*#APP_URL=https://$DOMAIN#" .env; fi
+  if grep -q '^PORT=' .env; then sed -i "s#^PORT=.*#PORT=$PORT#" .env; else echo "PORT=$PORT" >> .env; fi
 fi
 
 log "5/8 Install dependency & build aplikasi"
@@ -121,12 +139,18 @@ server {
 }
 NGINX
 ln -sf /etc/nginx/sites-available/bintang-approval /etc/nginx/sites-enabled/bintang-approval
-rm -f /etc/nginx/sites-enabled/default
+# Hanya nonaktifkan situs default bawaan Nginx (halaman "Welcome"), bukan konfigurasi aplikasi lain
+if [ -z "$DOMAIN" ] && [ -f /etc/nginx/sites-enabled/default ] && ! grep -q proxy_pass /etc/nginx/sites-available/default 2>/dev/null; then
+  rm -f /etc/nginx/sites-enabled/default
+fi
 nginx -t && systemctl reload nginx
 
 ufw allow OpenSSH >/dev/null
 ufw allow 'Nginx Full' >/dev/null
-ufw --force enable >/dev/null
+if ufw status | grep -q inactive; then
+  if [ "${ENABLE_UFW:-0}" = "1" ]; then ufw --force enable >/dev/null;
+  else echo "UFW nonaktif: aturan ditambahkan tapi firewall TIDAK diaktifkan (set ENABLE_UFW=1 untuk mengaktifkan)."; fi
+fi
 
 if [ -n "$DOMAIN" ]; then
   log "SSL Let's Encrypt untuk $DOMAIN"
