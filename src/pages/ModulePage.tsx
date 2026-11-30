@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Plus, RefreshCw, Search } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
-import { formatCurrency, formatDate, periodRange, PERIODS, statusLabel } from '../lib/utils';
+import { formatCurrency, formatDate, periodRange, PERIODS, statusLabel, today } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
 import { isBranchRole, MODULES, STATUS_LABELS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
@@ -109,7 +109,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
 
   const doExport = () => {
     if (!rows?.length) return;
-    exportExcel(`${mod.shortTitle.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}`, [
+    exportExcel(`${mod.shortTitle.replace(/\s+/g, '_')}_${today()}`, [
       {
         name: mod.shortTitle,
         columns: [

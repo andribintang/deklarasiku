@@ -17,7 +17,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { cn, formatCurrency } from '../lib/utils';
+import { cn, formatCurrency, today } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
 
 export interface Column<T> {
@@ -184,7 +184,7 @@ export default function DataTable<T>({
 
   const doExport = () => {
     const cols = visible.filter((c) => !c.noExport);
-    exportExcel(`${exportName || id}_${new Date().toISOString().slice(0, 10)}`, [
+    exportExcel(`${exportName || id}_${today()}`, [
       {
         name: (exportName || id).slice(0, 31),
         columns: cols.map((c) => ({ key: c.key, label: c.header, get: (r: any) => rawOf(c, r) as any })),

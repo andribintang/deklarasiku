@@ -94,8 +94,9 @@ function validate(m: ModuleDef, header: Record<string, any>, items: Record<strin
 }
 
 async function nextNumber(prefix: string, cabangCode: string) {
-  const d = new Date();
-  const period = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  // Periode nomor dokumen mengikuti waktu WIB, apa pun zona waktu server
+  const ym = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit' }).format(new Date()); // "2026-12"
+  const period = `${ym.slice(2, 4)}${ym.slice(5, 7)}`;
   const key = `${prefix}-${cabangCode}`;
   const conn = await pool.getConnection();
   try {
