@@ -5,7 +5,8 @@ import { cn, formatDate } from '../lib/utils';
 import { ROLE_LABELS, ROLES, type Role } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
-import { Button, Empty, Modal, PageHeader, Spinner, useToast } from '../components/ui';
+import { Button, Modal, PageHeader, useToast } from '../components/ui';
+import DataTable, { type Column } from '../components/DataTable';
 import MasterPage from './MasterPage';
 
 function Users() {
@@ -16,7 +17,7 @@ function Users() {
   const [edit, setEdit] = useState<any>(null);
   const [pw, setPw] = useState<{ id: number; name: string; password: string } | null>(null);
   const [sel, setSel] = useState<number[]>([]);
-  const [q, setQ] = useState('');
+  const [roleF, setRoleF] = useState('');
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.get('/users').then((r) => setRows(r.data)), []);
   useEffect(() => { load(); }, [load]);
@@ -29,44 +30,83 @@ function Users() {
     const ok = await run(() => (edit.id ? api.put(`/users/${edit.id}`, edit) : api.post('/users', edit)), 'User tersimpan');
     if (ok) setEdit(null);
   };
-  const shown = (rows || []).filter((u) => `${u.display_name} ${u.email} ${u.role} ${u.cabang_name}`.toLowerCase().includes(q.toLowerCase()));
+  const cabangOf = (u: any) =>
+    (u.cabang_ids || []).map((id: number) => cabang.find((c) => c.id === id)?.code).filter(Boolean).join(', ') || (['ADMIN_CABANG', 'KABENG', 'ADH'].includes(u.role) ? '-' : 'Semua (HO)');
+  const shown = rows && roleF ? rows.filter((u) => u.role === roleF) : rows;
+  const btn = 'rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800';
+  const columns: Column<any>[] = [
+    {
+      key: 'display_name',
+      header: 'Nama',
+      minWidth: 180,
+      render: (u) => (
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200">
+            {String(u.display_name || '?').split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate font-medium">{u.display_name}</div>
+            <div className="truncate text-xs text-slate-500">{u.email}</div>
+          </div>
+        </div>
+      ),
+    },
+    { key: 'email', header: 'Email', hidden: true },
+    { key: 'role', header: 'Role', value: (u) => ROLE_LABELS[u.role as Role], render: (u) => <span className="whitespace-nowrap rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">{ROLE_LABELS[u.role as Role]}</span> },
+    { key: 'cabang', header: 'Cabang', value: cabangOf, className: 'max-w-xs truncate' },
+    { key: 'phone_number', header: 'No. WA', className: 'whitespace-nowrap' },
+    {
+      key: 'is_active',
+      header: 'Status',
+      value: (u) => (u.is_active ? 'Aktif' : 'Menunggu / Nonaktif'),
+      render: (u) => (
+        <span className={cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold', u.is_active ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300')}>
+          <span className={cn('h-1.5 w-1.5 rounded-full', u.is_active ? 'bg-emerald-500' : 'bg-slate-400')} />
+          {u.is_active ? 'Aktif' : 'Nonaktif'}
+        </span>
+      ),
+    },
+    { key: 'last_login_at', header: 'Login Terakhir', render: (u) => <span className="whitespace-nowrap text-xs text-slate-500">{u.last_login_at ? formatDate(u.last_login_at, true) : 'Belum pernah'}</span> },
+    {
+      key: '__aksi',
+      header: '',
+      sortable: false,
+      noExport: true,
+      align: 'right',
+      render: (u) => (
+        <div className="flex justify-end gap-0.5">
+          <button title="Ubah" className={btn} onClick={() => setEdit({ ...u, is_active: !!u.is_active })}><Pencil className="h-4 w-4" /></button>
+          <button title="Reset password" className={btn} onClick={() => setPw({ id: u.id, name: u.display_name, password: '' })}><KeyRound className="h-4 w-4" /></button>
+          <button title="Aktif / nonaktif" className={btn} onClick={() => run(() => api.post(`/users/${u.id}/toggle`))}><Power className="h-4 w-4" /></button>
+          <button title="Hapus" className="rounded p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" onClick={() => confirm('Hapus user?') && run(() => api.delete(`/users/${u.id}`))}><Trash2 className="h-4 w-4" /></button>
+        </div>
+      ),
+    },
+  ];
   const roles = ROLES.filter((r) => r !== 'SUPER_ADMIN' || me?.role === 'SUPER_ADMIN');
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap gap-2">
-        <input className="input max-w-xs" placeholder="Cari user..." value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="flex-1" />
-        {sel.length > 0 && <Button variant="danger" onClick={() => confirm(`Hapus ${sel.length} user?`) && run(() => api.post('/users/delete-bulk', { ids: sel }).then(() => setSel([])), 'User dihapus')}><Trash2 className="h-4 w-4" /> Hapus {sel.length}</Button>}
-        <Button onClick={() => setEdit({ role: 'ADMIN_CABANG', cabang_ids: [], is_active: true })}><Plus className="h-4 w-4" /> Tambah User</Button>
-      </div>
-      <div className="card overflow-x-auto">
-        {!rows ? <Spinner /> : shown.length === 0 ? <Empty /> : (
-          <table className="tbl">
-            <thead><tr><th /><th>Nama</th><th>Email</th><th>Role</th><th>Cabang</th><th>No. WA</th><th>Status</th><th>Login Terakhir</th><th /></tr></thead>
-            <tbody>
-              {shown.map((u) => (
-                <tr key={u.id}>
-                  <td><input type="checkbox" checked={sel.includes(u.id)} onChange={(e) => setSel(e.target.checked ? [...sel, u.id] : sel.filter((x) => x !== u.id))} /></td>
-                  <td className="font-medium">{u.display_name}</td>
-                  <td>{u.email}</td>
-                  <td className="whitespace-nowrap">{ROLE_LABELS[u.role as Role]}</td>
-                  <td>{(u.cabang_ids || []).map((id: number) => cabang.find((c) => c.id === id)?.code).filter(Boolean).join(', ') || (['ADMIN_CABANG', 'KABENG', 'ADH'].includes(u.role) ? '-' : 'Semua (HO)')}</td>
-                  <td>{u.phone_number}</td>
-                  <td><span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600')}>{u.is_active ? 'Aktif' : 'Menunggu / Nonaktif'}</span></td>
-                  <td className="whitespace-nowrap text-xs">{formatDate(u.last_login_at, true)}</td>
-                  <td className="whitespace-nowrap">
-                    <button title="Ubah" className="rounded p-1.5 hover:bg-slate-100" onClick={() => setEdit({ ...u, is_active: !!u.is_active })}><Pencil className="h-4 w-4" /></button>
-                    <button title="Reset password" className="rounded p-1.5 hover:bg-slate-100" onClick={() => setPw({ id: u.id, name: u.display_name, password: '' })}><KeyRound className="h-4 w-4" /></button>
-                    <button title="Aktif / nonaktif" className="rounded p-1.5 hover:bg-slate-100" onClick={() => run(() => api.post(`/users/${u.id}/toggle`))}><Power className="h-4 w-4" /></button>
-                    <button title="Hapus" className="rounded p-1.5 text-red-500 hover:bg-red-50" onClick={() => confirm('Hapus user?') && run(() => api.delete(`/users/${u.id}`))}><Trash2 className="h-4 w-4" /></button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <DataTable
+        id="users"
+        rows={shown}
+        columns={columns}
+        rowKey={(u) => u.id}
+        exportName="Daftar_User"
+        selection={{ selected: sel, onChange: (k) => setSel(k as number[]) }}
+        filters={
+          <select className="input h-8 w-auto py-1 text-sm" value={roleF} onChange={(e) => setRoleF(e.target.value)}>
+            <option value="">Semua Role</option>
+            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          </select>
+        }
+        actions={
+          <>
+            {sel.length > 0 && <Button variant="danger" onClick={() => confirm(`Hapus ${sel.length} user?`) && run(() => api.post('/users/delete-bulk', { ids: sel }).then(() => setSel([])), 'User dihapus')}><Trash2 className="h-4 w-4" /> Hapus {sel.length}</Button>}
+            <Button onClick={() => setEdit({ role: 'ADMIN_CABANG', cabang_ids: [], is_active: true })}><Plus className="h-4 w-4" /> Tambah User</Button>
+          </>
+        }
+      />
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'Ubah User' : 'Tambah User'} size="md"
         footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Batal</Button><Button loading={busy} onClick={save}>Simpan</Button></>}>
         {edit && (

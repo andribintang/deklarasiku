@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, errMsg } from '../lib/api';
-import { formatDate } from '../lib/utils';
+import { cn, formatDate } from '../lib/utils';
+import DataTable from '../components/DataTable';
 import { FieldInput } from '../components/FieldInput';
 import { Button, PageHeader, useToast } from '../components/ui';
 
@@ -8,7 +9,7 @@ export default function Settings() {
   const toast = useToast();
   const [company, setCompany] = useState<any>({});
   const [wa, setWa] = useState<any>({});
-  const [queue, setQueue] = useState<any[]>([]);
+  const [queue, setQueue] = useState<any[] | null>(null);
   const [check, setCheck] = useState<any>(null);
   const [busy, setBusy] = useState('');
   const load = () => {
@@ -50,11 +51,28 @@ export default function Settings() {
         </div>
         {check && <pre className="mt-3 max-h-48 overflow-auto rounded bg-slate-900 p-3 text-xs text-emerald-300">{JSON.stringify(check, null, 2)}</pre>}
         <h4 className="mb-2 mt-5 text-sm font-semibold">Antrean WA terbaru {(wa.queue || []).map((s: any) => `• ${s.status}: ${s.n}`).join(' ')}</h4>
-        <div className="max-h-64 overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="tbl"><thead><tr><th>Waktu</th><th>Tujuan</th><th>Trigger</th><th>Status</th><th>Pesan</th></tr></thead>
-            <tbody>{queue.map((qq) => <tr key={qq.id}><td className="whitespace-nowrap text-xs">{formatDate(qq.created_at, true)}</td><td>{qq.to_number}</td><td className="text-xs">{qq.trigger_event}</td><td className="text-xs font-semibold">{qq.status}</td><td className="max-w-md truncate text-xs" title={qq.message}>{qq.message}</td></tr>)}</tbody>
-          </table>
-        </div>
+        <DataTable
+          id="wa_queue"
+          rows={queue}
+          rowKey={(r) => r.id}
+          exportName="Antrean_WA"
+          maxHeight="50vh"
+          pageSizes={[10, 25, 50]}
+          defaultSort={{ key: 'created_at', dir: 'desc' }}
+          columns={[
+            { key: 'created_at', header: 'Waktu', render: (r) => <span className="whitespace-nowrap text-xs">{formatDate(r.created_at, true)}</span> },
+            { key: 'to_number', header: 'Tujuan', className: 'whitespace-nowrap font-mono text-xs' },
+            { key: 'trigger_event', header: 'Trigger', className: 'text-xs' },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (r) => (
+                <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold', r.status === 'SENT' ? 'bg-emerald-100 text-emerald-800' : r.status === 'FAILED' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800')}>{r.status}</span>
+              ),
+            },
+            { key: 'message', header: 'Pesan', render: (r) => <div className="max-w-md truncate text-xs" title={r.message}>{r.message}</div> },
+          ]}
+        />
       </div>
     </div>
   );

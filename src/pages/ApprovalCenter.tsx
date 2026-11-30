@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { cn, formatCurrency, formatDate } from '../lib/utils';
+import { cn, formatCurrency, formatDate, statusLabel } from '../lib/utils';
 import { MODULE_LIST, MODULES, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import DocDetail from '../components/DocDetail';
-import { Empty, PageHeader, Spinner, StatusBadge } from '../components/ui';
+import { PageHeader, StatusBadge } from '../components/ui';
+import DataTable from '../components/DataTable';
 
 /** Pusat Persetujuan Terpadu: semua dokumen yang menunggu tindakan user, per modul. */
 export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
@@ -49,40 +50,39 @@ export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
           ))}
         </div>
       )}
-      <div className="card overflow-x-auto">
-        {!data ? (
-          <Spinner />
-        ) : rows.length === 0 ? (
-          <Empty text="Tidak ada dokumen yang menunggu persetujuan Anda 🎉" />
-        ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>No. Dokumen</th>
-                <th>Tanggal</th>
-                <th>Cabang</th>
-                <th>Pengaju</th>
-                <th className="text-right">Total</th>
-                <th>Status</th>
-                <th>Diajukan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}>
-                  <td className="font-medium text-brand-700">{r[mod.numberField]}</td>
-                  <td>{formatDate(r[mod.dateField])}</td>
-                  <td>{r.cabang_name}</td>
-                  <td>{r.nama_admin}</td>
-                  <td className="whitespace-nowrap text-right">{formatCurrency(r[mod.totalField])}</td>
-                  <td><StatusBadge status={r.status} /></td>
-                  <td className="whitespace-nowrap text-xs text-slate-500">{formatDate(r.submitted_at, true)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <DataTable
+        key={tab}
+        id={`approval_${tab}`}
+        rows={data ? rows : null}
+        columns={[
+          { key: 'no', header: 'No. Dokumen', value: (r) => r[mod.numberField], className: 'whitespace-nowrap font-semibold text-brand-700' },
+          { key: 'tgl', header: 'Tanggal', value: (r) => r[mod.dateField], render: (r) => <span className="whitespace-nowrap">{formatDate(r[mod.dateField])}</span> },
+          { key: 'cabang_name', header: 'Cabang', className: 'whitespace-nowrap' },
+          { key: 'nama_admin', header: 'Pengaju', className: 'whitespace-nowrap' },
+          { key: 'total', header: 'Total', align: 'right', total: 'money', value: (r) => Number(r[mod.totalField] || 0), render: (r) => formatCurrency(r[mod.totalField]) },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+          {
+            key: 'submitted_at',
+            header: 'Menunggu',
+            render: (r) => {
+              const d = r.submitted_at ? Math.floor((Date.now() - new Date(String(r.submitted_at).replace(' ', 'T')).getTime()) / 86400000) : 0;
+              return (
+                <div className="whitespace-nowrap text-xs">
+                  <div className={cn('font-semibold', d >= 3 ? 'text-red-600' : d >= 1 ? 'text-amber-600' : 'text-emerald-600')}>{d === 0 ? 'Hari ini' : `${d} hari`}</div>
+                  <div className="text-slate-500">{formatDate(r.submitted_at, true)}</div>
+                </div>
+              );
+            },
+          },
+        ]}
+        rowKey={(r) => r.id}
+        onRowClick={(r) => setOpen(r.id)}
+        exportName={`Approval_${mod.shortTitle.replace(/\s+/g, '_')}`}
+        defaultSort={{ key: 'submitted_at', dir: 'asc' }}
+        emptyText="Tidak ada dokumen yang menunggu persetujuan Anda 🎉"
+        title={mod.title}
+        subtitle="Klik baris untuk memeriksa dan memutuskan"
+      />
       <DocDetail mod={mod} id={open} onClose={() => setOpen(null)} onEdit={() => {}} onChanged={load} />
     </div>
   );

@@ -2,14 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download, Plus, RefreshCw, Search } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
-import { formatCurrency, periodRange, PERIODS, statusLabel } from '../lib/utils';
+import { formatCurrency, formatDate, periodRange, PERIODS, statusLabel } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
 import { isBranchRole, MODULES, STATUS_LABELS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import DocForm, { useCabangList } from '../components/DocForm';
 import DocDetail from '../components/DocDetail';
 import { displayValue, useLookup } from '../components/FieldInput';
-import { ActionBadge, Button, Empty, PageHeader, Spinner, StatusBadge, useToast } from '../components/ui';
+import { ActionBadge, Button, PageHeader, StatusBadge, useToast } from '../components/ui';
+import DataTable, { type Column } from '../components/DataTable';
 
 export function Filters({
   value,
@@ -101,7 +102,6 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
     setRows(null);
   }, [moduleKey]);
 
-  const listFields = useMemo(() => mod.headerFields.filter((f) => f.list), [mod]);
   const openDetail = (id: number | null) => {
     if (id) params.set('id', String(id));
     else params.delete('id');
@@ -124,6 +124,38 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
     ]);
   };
 
+  const columns = useMemo<Column<any>[]>(() => {
+    const isNum = (t: string) => ['money', 'number', 'percent'].includes(t);
+    const fieldCols: Column<any>[] = mod.headerFields
+      .filter((f) => f.type !== 'file')
+      .map((f, i) => ({
+        key: f.name,
+        header: f.label,
+        hidden: !f.list,
+        align: isNum(f.type) ? 'right' : undefined,
+        total: f.type === 'money' ? 'money' : f.type === 'number' ? true : undefined,
+        className: i === 0 ? 'whitespace-nowrap font-semibold text-brand-700' : f.type === 'date' ? 'whitespace-nowrap' : undefined,
+        render: (r: any) => <Cell f={f} v={r[f.name]} />,
+      }));
+    return [
+      ...fieldCols,
+      { key: 'cabang_name', header: 'Cabang', className: 'whitespace-nowrap' },
+      { key: 'nama_admin', header: 'Pengaju', className: 'whitespace-nowrap' },
+      {
+        key: 'status',
+        header: 'Status',
+        value: (r: any) => statusLabel(r.status),
+        render: (r: any) => (
+          <div className="flex flex-col items-start gap-1">
+            <StatusBadge status={r.status} />
+            {r.action_required && <ActionBadge />}
+          </div>
+        ),
+      },
+      { key: '__created', header: 'Dibuat', hidden: true, value: (r: any) => r.created_at, render: (r: any) => <span className="whitespace-nowrap text-xs text-slate-500">{formatDate(r.created_at, true)}</span> },
+    ];
+  }, [mod]);
+
   const total = rows?.reduce((s, r) => s + Number(r[mod.totalField] || 0), 0) || 0;
 
   return (
@@ -134,7 +166,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
         actions={
           <>
             <Button variant="secondary" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
-            <Button variant="secondary" onClick={doExport}><Download className="h-4 w-4" /> Excel</Button>
+            <Button variant="secondary" onClick={doExport}><Download className="h-4 w-4" /> Excel Lengkap</Button>
             <Button onClick={() => { setEditId(null); setFormOpen(true); }}>
               <Plus className="h-4 w-4" /> Buat Pengajuan
             </Button>
@@ -142,43 +174,19 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
         }
       />
       <Filters value={filters} onChange={setFilters} />
-      <div className="card overflow-x-auto">
-        {!rows ? (
-          <Spinner />
-        ) : rows.length === 0 ? (
-          <Empty />
-        ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                {listFields.map((f) => <th key={f.name}>{f.label}</th>)}
-                <th>Cabang</th>
-                <th>Pengaju</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="cursor-pointer" onClick={() => openDetail(r.id)}>
-                  {listFields.map((f, i) => (
-                    <td key={f.name} className={['money', 'number', 'percent'].includes(f.type) ? 'whitespace-nowrap text-right' : i === 0 ? 'whitespace-nowrap font-medium text-brand-700' : ''}>
-                      <Cell f={f} v={r[f.name]} />
-                    </td>
-                  ))}
-                  <td className="whitespace-nowrap">{r.cabang_name}</td>
-                  <td className="whitespace-nowrap">{r.nama_admin}</td>
-                  <td>
-                    <div className="flex flex-col items-start gap-1">
-                      <StatusBadge status={r.status} />
-                      {r.action_required && <ActionBadge />}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <DataTable
+        key={moduleKey}
+        id={`mod_${moduleKey}`}
+        rows={rows}
+        columns={columns}
+        rowKey={(r) => r.id}
+        onRowClick={(r) => openDetail(r.id)}
+        rowClassName={(r) => (r.action_required ? 'shadow-[inset_3px_0_0_0_#f59e0b]' : undefined)}
+        exportName={mod.shortTitle.replace(/\s+/g, '_')}
+        searchable={false}
+        emptyText="Belum ada pengajuan pada periode ini"
+        defaultSort={{ key: '__created', dir: 'desc' }}
+      />
       <DocForm
         mod={mod}
         open={formOpen}

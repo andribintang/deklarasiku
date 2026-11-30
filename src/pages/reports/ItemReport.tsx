@@ -4,7 +4,8 @@ import { api } from '../../lib/api';
 import { formatCurrency, formatDate, formatNumber, statusLabel } from '../../lib/utils';
 import { exportExcel } from '../../lib/excel';
 import { Filters, filterParams } from '../ModulePage';
-import { Button, Empty, PageHeader, Spinner, StatusBadge } from '../../components/ui';
+import { Button, PageHeader, StatusBadge } from '../../components/ui';
+import DataTable from '../../components/DataTable';
 import { useLookup } from '../../components/FieldInput';
 
 export default function ItemReport() {
@@ -28,26 +29,34 @@ export default function ItemReport() {
   return (
     <div>
       <PageHeader title="Laporan Detail Item Bengkel" subtitle={rows ? `${rows.length} item • Total disetujui ${formatCurrency(total)}` : ''}
-        actions={<Button variant="secondary" onClick={() => exportExcel('Detail_Item_Bengkel', [{ name: 'Detail Item', columns: cols, rows: rows || [] }])}><Download className="h-4 w-4" /> Excel</Button>} />
+        actions={<Button variant="secondary" onClick={() => exportExcel('Detail_Item_Bengkel', [{ name: 'Detail Item', columns: cols, rows: rows || [] }])}><Download className="h-4 w-4" /> Excel Lengkap</Button>} />
       <Filters value={f} onChange={setF} extra={
         <select className="input" value={kat} onChange={(e) => setKat(e.target.value)}>
           <option value="">Semua Kategori</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c.nama_kategori}</option>)}
         </select>} />
-      <div className="card overflow-x-auto">
-        {!rows ? <Spinner /> : !rows.length ? <Empty /> : (
-          <table className="tbl">
-            <thead><tr>{cols.slice(0, 12).map((c) => <th key={c.key}>{c.label}</th>)}</tr></thead>
-            <tbody>{rows.map((r) => (
-              <tr key={r.id} className={r.is_approved ? '' : 'opacity-50 line-through'}>
-                <td className="whitespace-nowrap">{formatDate(r.doc_date)}</td><td className="whitespace-nowrap">{r.doc_number}</td><td>{r.cabang_name}</td>
-                <td className="whitespace-nowrap">{formatDate(r.tanggal_transaksi)}</td><td>{r.item_keterangan}</td><td>{r.nama_kategori}</td><td>{r.no_akun}</td>
-                <td className="text-right">{formatNumber(r.qty)}</td><td className="whitespace-nowrap text-right">{formatCurrency(r.harga)}</td><td className="whitespace-nowrap text-right">{formatCurrency(r.subtotal)}</td>
-                <td>{r.catatan}</td><td><StatusBadge status={r.status} /></td>
-              </tr>))}</tbody>
-          </table>
-        )}
-      </div>
+      <DataTable
+        id="report_items"
+        rows={rows}
+        rowKey={(r) => r.id}
+        exportName="Detail_Item_Bengkel"
+        rowClassName={(r) => (r.is_approved ? undefined : 'opacity-50 [&_td]:line-through')}
+        columns={[
+          { key: 'doc_date', header: 'Tgl Deklarasi', render: (r) => <span className="whitespace-nowrap">{formatDate(r.doc_date)}</span> },
+          { key: 'doc_number', header: 'No. Pengajuan', className: 'whitespace-nowrap font-medium text-brand-700' },
+          { key: 'cabang_name', header: 'Cabang', className: 'whitespace-nowrap' },
+          { key: 'tanggal_transaksi', header: 'Tgl Transaksi', render: (r) => <span className="whitespace-nowrap">{formatDate(r.tanggal_transaksi)}</span> },
+          { key: 'item_keterangan', header: 'Item', minWidth: 180 },
+          { key: 'nama_kategori', header: 'Kategori' },
+          { key: 'no_akun', header: 'No. Akun', className: 'whitespace-nowrap' },
+          { key: 'qty', header: 'Qty', align: 'right', total: true, render: (r) => formatNumber(r.qty) },
+          { key: 'harga', header: 'Harga', align: 'right', render: (r) => formatCurrency(r.harga) },
+          { key: 'subtotal', header: 'Subtotal', align: 'right', total: 'money', render: (r) => formatCurrency(r.subtotal) },
+          { key: 'catatan', header: 'Catatan', hidden: true },
+          { key: 'is_approved', header: 'Item Disetujui', hidden: true, value: (r) => (r.is_approved ? 'Ya' : 'Tidak') },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+        ]}
+      />
     </div>
   );
 }
