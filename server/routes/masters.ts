@@ -62,6 +62,27 @@ function body(def: (typeof MASTERS)[string], b: any, user: any) {
   return row;
 }
 
+/**
+ * Kolom cabang boleh diisi id, kode (BM2609), atau nama cabang (BANDUNG).
+ * Teks diterjemahkan ke id; teks yang tidak dikenal ditolak agar tidak diam-diam jadi "Semua".
+ */
+let cabangCache: { at: number; rows: { id: number; code: string; name: string }[] } | null = null;
+async function resolveCabang(v: unknown, rowNo?: number): Promise<unknown> {
+  if (v === null || v === undefined) return v;
+  const t = String(v).trim();
+  if (!t || /^semua/i.test(t)) return null;
+  if (/^\d+$/.test(t)) return Number(t);
+  if (!cabangCache || Date.now() - cabangCache.at > 60_000) cabangCache = { at: Date.now(), rows: await q<any>('SELECT id, code, name FROM cabang') };
+  const key = t.toUpperCase().replace(/\s+/g, ' ');
+  const norm = (x: string) => String(x || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const hit =
+    cabangCache.rows.find((c) => norm(c.code) === key) ||
+    cabangCache.rows.find((c) => norm(c.name) === key) ||
+    cabangCache.rows.find((c) => norm(c.name).replace(/^(BENGKEL |BINTANG MOTOR )/, '') === key.replace(/^(BENGKEL |BINTANG MOTOR )/, ''));
+  if (!hit) throw new HttpError(400, `Cabang "${t}" tidak ditemukan${rowNo ? ` (baris ${rowNo})` : ''}. Isi dengan kode atau nama cabang yang terdaftar.`);
+  return hit.id;
+}
+
 router.get(
   '/:key',
   ah(async (req, res) => {
@@ -89,6 +110,9 @@ router.post(
     const def = getMaster(req.params.key, req, 'write');
     const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [req.body];
     const ids: number[] = [];
+    // Terjemahkan cabang semua baris dulu, supaya impor gagal utuh sebelum ada yang tersimpan
+    if (def.fields.some((f) => f.name === 'cabang_id'))
+      for (const [i, b] of rows.entries()) if (b && 'cabang_id' in b) b.cabang_id = await resolveCabang(b.cabang_id, rows.length > 1 ? i + 2 : undefined);
     for (const b of rows) {
       const row = body(def, { ...b, __create: true }, req.user);
       const cols = Object.keys(row);
@@ -113,6 +137,7 @@ router.put(
     if (!existing) throw new HttpError(404, 'Data tidak ditemukan');
     if (def.branchScoped && isBranchRole(req.user!.role) && existing.cabang_id && !req.user!.cabang_ids.includes(existing.cabang_id))
       throw new HttpError(403, 'Bukan data cabang Anda');
+    if (req.body && 'cabang_id' in req.body) req.body.cabang_id = await resolveCabang(req.body.cabang_id);
     const row = body(def, req.body, req.user);
     const cols = Object.keys(row);
     if (cols.length)
@@ -147,7 +172,8 @@ router.post(
     const { def, ids } = bulkGuard(req);
     const field = String(req.body?.field || '');
     if (!def.fields.some((f) => f.name === field)) throw new HttpError(400, 'Field tidak valid');
-    const row = body(def, { [field]: req.body?.value }, req.user);
+    const value = field === 'cabang_id' ? await resolveCabang(req.body?.value) : req.body?.value;
+    const row = body(def, { [field]: value }, req.user);
     if (def.fields.find((f) => f.name === field)?.required && (row[field] === null || row[field] === undefined))
       throw new HttpError(400, 'Nilai wajib diisi untuk field ini');
     const cols = Object.keys(row);
