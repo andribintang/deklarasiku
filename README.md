@@ -71,7 +71,19 @@ Menambah field ke sebuah modul cukup di `shared/config.ts`, lalu jalankan `npm r
    ```
 5. `npm run dev` lalu buka http://localhost:3000 dan login `superadmin@bintangmotor.local` / `admin123` (segera ganti password di menu Profil).
 
-## Deploy ke VPS (Ubuntu 22.04/24.04, tanpa panel)
+## Deploy ke VPS — cara cepat (satu perintah)
+
+Login ke VPS sebagai root lalu jalankan:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andribintang/deklarasiku/main/deploy/install.sh | bash
+# dengan domain + SSL:
+curl -fsSL https://raw.githubusercontent.com/andribintang/deklarasiku/main/deploy/install.sh | DOMAIN=approval.domainanda.com EMAIL=admin@domainanda.com bash
+```
+
+Skrip memasang Nginx, MySQL, Node.js 20, PM2, membuat database + `.env` (password & JWT secret acak), build, migrasi, seed, firewall, backup harian, lalu menampilkan URL dan password super admin. Jalankan ulang skrip yang sama untuk update ke versi terbaru.
+
+## Deploy ke VPS manual (Ubuntu 22.04/24.04, tanpa panel)
 
 ```bash
 # 1. Paket dasar
