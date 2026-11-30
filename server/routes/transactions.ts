@@ -1,0 +1,611 @@
+// Mesin transaksi & approval multi-tier generik untuk 6 modul.
+import { Router, type Request } from 'express';
+import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.js';
+import { exec, one, parseJson, pool, q } from '../db.js';
+import {
+  activeSteps,
+  canActOnStep,
+  findStep,
+  isBranchRole,
+  LOOKUPS,
+  MODULE_LIST,
+  MODULES,
+  nextStatus,
+  ROLLBACK_MAX_DAYS,
+  STATUS_LABELS,
+  type ModuleDef,
+  type ModuleKey,
+} from '../../shared/config.js';
+import { sendTrigger } from '../wa.js';
+
+export const router = Router();
+router.use(requireAuth());
+
+function getModule(key: string): ModuleDef {
+  const m = MODULES[key as ModuleKey];
+  if (!m) throw new HttpError(404, 'Modul tidak dikenal');
+  return m;
+}
+
+function assertModuleAccess(m: ModuleDef, user: AuthUser) {
+  if (m.deniedRoles?.includes(user.role)) throw new HttpError(403, 'Role Anda tidak dapat membuka modul ini');
+}
+
+const rupiah = (n: number) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+
+function clean(v: unknown, type: string, uppercase?: boolean) {
+  if (v === undefined || v === null || v === '') return null;
+  if (['number', 'money', 'percent'].includes(type)) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  if (type === 'date') return String(v).slice(0, 10);
+  const s = String(v).trim();
+  return uppercase ? s.toUpperCase() : s;
+}
+
+async function applyFill(fields: ModuleDef['headerFields'], row: Record<string, any>) {
+  for (const f of fields) {
+    if (f.type !== 'lookup' || !f.fill || !f.lookup || row[f.name] == null) continue;
+    const src = LOOKUPS[f.lookup];
+    const master = await one(`SELECT * FROM ${src.table} WHERE \`${src.value}\` = ? LIMIT 1`, [row[f.name]]);
+    if (!master) continue;
+    for (const [dst, col] of Object.entries(f.fill)) {
+      if (master[col] !== undefined && master[col] !== null && master[col] !== '') row[dst] = master[col];
+    }
+  }
+}
+
+async function sanitize(m: ModuleDef, body: any) {
+  const header: Record<string, any> = {};
+  for (const f of m.headerFields) {
+    if (f.computed) continue;
+    if (body?.header && f.name in body.header) header[f.name] = clean(body.header[f.name], f.type, f.uppercase);
+  }
+  await applyFill(m.headerFields, header);
+  const items: Record<string, any>[] = [];
+  if (m.itemFields) {
+    for (const raw of Array.isArray(body?.items) ? body.items : []) {
+      const it: Record<string, any> = {};
+      for (const f of m.itemFields) if (!f.computed || f.name in (raw || {})) it[f.name] = clean(raw?.[f.name], f.type, f.uppercase);
+      it.is_approved = raw?.is_approved === false || raw?.is_approved === 0 ? 0 : 1;
+      await applyFill(m.itemFields, it);
+      items.push(it);
+    }
+  }
+  m.compute?.(header, items);
+  return { header, items };
+}
+
+function validate(m: ModuleDef, header: Record<string, any>, items: Record<string, any>[]) {
+  for (const f of m.headerFields) {
+    if (f.required && !f.computed && (header[f.name] === null || header[f.name] === undefined))
+      throw new HttpError(400, `${f.label} wajib diisi`);
+  }
+  if (m.itemFields) {
+    if (!items.length) throw new HttpError(400, 'Minimal satu baris item wajib diisi');
+    items.forEach((it, i) => {
+      for (const f of m.itemFields!) {
+        if (f.required && !f.computed && (it[f.name] === null || it[f.name] === undefined))
+          throw new HttpError(400, `Baris ${i + 1}: ${f.label} wajib diisi`);
+      }
+    });
+  }
+}
+
+async function nextNumber(prefix: string, cabangCode: string) {
+  const d = new Date();
+  const period = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const key = `${prefix}-${cabangCode}`;
+  const conn = await pool.getConnection();
+  try {
+    await conn.query(
+      'INSERT INTO doc_counters (prefix, period, last_no) VALUES (?, ?, LAST_INSERT_ID(1)) ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)',
+      [key, period],
+    );
+    const [r]: any = await conn.query('SELECT LAST_INSERT_ID() AS n');
+    return `${key}/${period}/${String(r[0].n).padStart(4, '0')}`;
+  } finally {
+    conn.release();
+  }
+}
+
+async function loadDoc(m: ModuleDef, id: number) {
+  const doc = await one<any>(
+    `SELECT t.*, c.name AS cabang_name, c.code AS cabang_code, c.adh_approval_active
+     FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE t.id = ? AND t.deleted_at IS NULL`,
+    [id],
+  );
+  if (!doc) throw new HttpError(404, 'Dokumen tidak ditemukan');
+  doc.parallel_approvals = parseJson<string[]>(doc.parallel_approvals, []);
+  return doc;
+}
+
+function canView(user: AuthUser, doc: any) {
+  if (doc.status === 'DRAFT' && doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') return false;
+  if (isBranchRole(user.role) && !user.cabang_ids.includes(Number(doc.cabang_id))) return false;
+  return true;
+}
+
+async function writeItems(conn: any, m: ModuleDef, docId: number, items: Record<string, any>[]) {
+  if (!m.itemsTable || !m.itemFields) return;
+  await conn.query(`DELETE FROM ${m.itemsTable} WHERE parent_id = ?`, [docId]);
+  const cols = ['parent_id', 'sort_order', 'no_urut', 'is_approved', ...m.itemFields.map((f) => f.name)];
+  for (const [i, it] of items.entries()) {
+    const vals = [docId, i, it.no_urut ?? i + 1, it.is_approved ?? 1, ...m.itemFields.map((f) => it[f.name] ?? null)];
+    await conn.query(
+      `INSERT INTO ${m.itemsTable} (${cols.map((c) => `\`${c}\``).join(',')}) VALUES (${cols.map(() => '?').join(',')})`,
+      vals,
+    );
+  }
+}
+
+async function log(m: ModuleDef, docId: number, user: AuthUser, action: string, from: string | null, to: string | null, notes?: string) {
+  await exec(
+    'INSERT INTO approval_logs (module, doc_id, action, status_from, status_to, user_id, user_name, role, notes) VALUES (?,?,?,?,?,?,?,?,?)',
+    [m.key, docId, action, from, to, user.id, user.display_name, user.role, notes || null],
+  );
+}
+
+function notifyData(m: ModuleDef, doc: any, user: AuthUser, notes?: string) {
+  return {
+    ...doc,
+    modul: m.title,
+    no_pengajuan: doc[m.numberField],
+    cabang: doc.cabang_name,
+    tanggal: doc[m.dateField],
+    total: rupiah(doc[m.totalField]),
+    status: STATUS_LABELS[doc.status] || doc.status,
+    approver: `${user.display_name} (${user.role})`,
+    notes: notes || doc.rejection_reason || doc.revision_notes || '',
+  };
+}
+
+const notifyOpts = (m: ModuleDef, doc: any) => ({
+  cabangId: doc.cabang_id,
+  submittedBy: doc.submitted_by,
+  link: `${m.path}?id=${doc.id}`,
+});
+
+async function cancelInvoiceGuard(user: AuthUser) {
+  const pending = await one<any>(
+    `SELECT no_invoice FROM cancel_invoices WHERE submitted_by = ? AND status = 'FINISH' AND deleted_at IS NULL
+     AND (no_invoice_pengganti IS NULL OR no_invoice_pengganti = '') LIMIT 1`,
+    [user.id],
+  );
+  if (pending)
+    throw new HttpError(
+      409,
+      `Pengajuan diblokir: lengkapi dulu Nomor Invoice Pengganti untuk invoice ${pending.no_invoice} yang sudah disetujui.`,
+    );
+}
+
+// ------------------------------------------------------------------ badges & approval center
+export async function actionRequired(user: AuthUser, m: ModuleDef) {
+  if (m.deniedRoles?.includes(user.role)) return [];
+  const statuses = m.steps.filter((s) => s.roles.includes(user.role)).map((s) => s.status);
+  if (!statuses.length) return [];
+  const [scope, sp] = branchScope(user, 't.cabang_id');
+  const rows = await q<any>(
+    `SELECT t.*, c.name AS cabang_name, c.adh_approval_active FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id
+     WHERE t.deleted_at IS NULL AND t.status IN (${statuses.map(() => '?').join(',')}) AND ${scope}
+     ORDER BY t.submitted_at ASC, t.id ASC LIMIT 500`,
+    [...statuses, ...sp],
+  );
+  return rows
+    .map((r) => ({ ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) }))
+    .filter((r) => canActOnStep(m, r, user));
+}
+
+router.get(
+  '/_badges',
+  ah(async (req, res) => {
+    const out: Record<string, number> = {};
+    for (const m of MODULE_LIST) out[m.key] = (await actionRequired(req.user!, m)).length;
+    const unread = await one<any>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', [req.user!.id]);
+    res.json({ modules: out, total: Object.values(out).reduce((a, b) => a + b, 0), notifications: unread?.n || 0 });
+  }),
+);
+
+router.get(
+  '/_approval-center',
+  ah(async (req, res) => {
+    const out: Record<string, any[]> = {};
+    for (const m of MODULE_LIST) out[m.key] = await actionRequired(req.user!, m);
+    res.json(out);
+  }),
+);
+
+router.get(
+  '/mediator/_check-invoice',
+  ah(async (req, res) => {
+    const nos = String(req.query.no || '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const exclude = Number(req.query.exclude || 0);
+    if (!nos.length) return res.json({ duplicates: [] });
+    const rows = await q<any>(
+      `SELECT i.no_invoice, e.no_pengajuan, e.status FROM external_incentive_items i JOIN external_incentives e ON e.id = i.parent_id
+       WHERE e.deleted_at IS NULL AND e.status <> 'REJECTED' AND e.id <> ? AND UPPER(i.no_invoice) IN (${nos.map(() => '?').join(',')})`,
+      [exclude, ...nos],
+    );
+    res.json({ duplicates: rows });
+  }),
+);
+
+// ------------------------------------------------------------------ list
+router.get(
+  '/:module',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    assertModuleAccess(m, user);
+    const where: string[] = ['t.deleted_at IS NULL'];
+    const params: any[] = [];
+    const [scope, sp] = branchScope(user, 't.cabang_id');
+    where.push(scope);
+    params.push(...sp);
+    where.push("(t.status <> 'DRAFT' OR t.submitted_by = ?)");
+    params.push(user.id);
+    const { status, cabang_id, from, to, search, mine } = req.query as Record<string, string>;
+    if (status && status !== 'ALL') {
+      if (status === 'WAITING') where.push("t.status LIKE 'WAITING%'");
+      else {
+        where.push('t.status = ?');
+        params.push(status);
+      }
+    }
+    if (cabang_id && cabang_id !== 'ALL') {
+      where.push('t.cabang_id = ?');
+      params.push(cabang_id);
+    }
+    if (from) {
+      where.push(`t.\`${m.dateField}\` >= ?`);
+      params.push(from);
+    }
+    if (to) {
+      where.push(`t.\`${m.dateField}\` <= ?`);
+      params.push(to);
+    }
+    if (mine === '1') {
+      where.push('t.submitted_by = ?');
+      params.push(user.id);
+    }
+    if (search) {
+      const cols = m.headerFields.filter((f) => ['text', 'lookup'].includes(f.type)).map((f) => `t.\`${f.name}\``);
+      cols.push('t.nama_admin');
+      where.push(`(${cols.map((c) => `${c} LIKE ?`).join(' OR ')})`);
+      params.push(...cols.map(() => `%${search}%`));
+    }
+    const rows = await q<any>(
+      `SELECT t.*, c.name AS cabang_name, c.adh_approval_active FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id
+       WHERE ${where.join(' AND ')} ORDER BY t.id DESC LIMIT 1000`,
+      params,
+    );
+    for (const r of rows) {
+      r.parallel_approvals = parseJson<string[]>(r.parallel_approvals, []);
+      r.action_required = canActOnStep(m, r, user);
+    }
+    // Prioritas "Action Required" di atas
+    rows.sort((a, b) => Number(b.action_required) - Number(a.action_required));
+    res.json(rows);
+  }),
+);
+
+// ------------------------------------------------------------------ detail
+router.get(
+  '/:module/:id',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    assertModuleAccess(m, user);
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canView(user, doc)) throw new HttpError(403, 'Anda tidak berhak melihat dokumen ini');
+    const items = m.itemsTable ? await q(`SELECT * FROM ${m.itemsTable} WHERE parent_id = ? ORDER BY sort_order, id`, [doc.id]) : [];
+    const logs = await q<any>(
+      `SELECT l.*, u.signature FROM approval_logs l LEFT JOIN users u ON u.id = l.user_id
+       WHERE l.module = ? AND l.doc_id = ? ORDER BY l.id`,
+      [m.key, doc.id],
+    );
+    const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
+    const step = findStep(m, doc.status);
+    const lastAction = logs.filter((l) => l.action !== 'ROLLBACK').at(-1);
+    const daysSince = lastAction ? (Date.now() - new Date(lastAction.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000 : 999;
+    res.json({
+      doc,
+      items,
+      logs,
+      submitter,
+      steps: activeSteps(m, !!doc.adh_approval_active),
+      permissions: {
+        canEdit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
+        canSubmit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
+        canApprove: canActOnStep(m, doc, user, { allowSuperAdmin: true }),
+        itemVerification: !!step?.itemVerification && canActOnStep(m, doc, user, { allowSuperAdmin: true }),
+        canRollback:
+          user.role === 'SUPER_ADMIN' && doc.status !== 'DRAFT' && logs.length > 1 && daysSince <= ROLLBACK_MAX_DAYS,
+        canDelete:
+          ['SUPER_ADMIN', 'HO_ADMIN', 'MANAGER'].includes(user.role) ||
+          ((doc.submitted_by === user.id || user.role === 'KABENG') && ['DRAFT', 'WAITING_KABENG', 'REJECTED'].includes(doc.status)),
+        canSetReplacement:
+          m.key === 'cancel_invoice' &&
+          doc.status === 'FINISH' &&
+          (doc.submitted_by === user.id || ['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role)),
+      },
+    });
+  }),
+);
+
+// ------------------------------------------------------------------ create
+router.post(
+  '/:module',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    assertModuleAccess(m, user);
+    const cabangId = Number(req.body?.cabang_id || user.cabang_id || user.cabang_ids[0]);
+    if (!cabangId) throw new HttpError(400, 'Cabang wajib dipilih');
+    if (isBranchRole(user.role) && !user.cabang_ids.includes(cabangId)) throw new HttpError(403, 'Cabang bukan wewenang Anda');
+    const cabang = await one<any>('SELECT * FROM cabang WHERE id = ?', [cabangId]);
+    if (!cabang) throw new HttpError(400, 'Cabang tidak ditemukan');
+    if (m.key === 'cancel_invoice') await cancelInvoiceGuard(user);
+
+    const { header, items } = await sanitize(m, req.body);
+    const submitNow = m.noDraft || !!req.body?.submit;
+    if (submitNow) validate(m, header, items);
+    header[m.numberField] = await nextNumber(m.prefix, cabang.code);
+    const status = submitNow ? activeSteps(m, !!cabang.adh_approval_active)[0].status : 'DRAFT';
+    const row: Record<string, any> = {
+      ...header,
+      cabang_id: cabangId,
+      status,
+      submitted_by: user.id,
+      nama_admin: user.display_name,
+      no_wa_admin: user.phone_number,
+      submitted_at: submitNow ? new Date() : null,
+      last_action_at: new Date(),
+    };
+    const conn = await pool.getConnection();
+    let id = 0;
+    try {
+      await conn.beginTransaction();
+      const cols = Object.keys(row);
+      const [r]: any = await conn.query(
+        `INSERT INTO ${m.table} (${cols.map((c) => `\`${c}\``).join(',')}) VALUES (${cols.map(() => '?').join(',')})`,
+        cols.map((c) => row[c]),
+      );
+      id = r.insertId;
+      await writeItems(conn, m, id, items);
+      await conn.commit();
+    } catch (e) {
+      await conn.rollback();
+      throw e;
+    } finally {
+      conn.release();
+    }
+    await log(m, id, user, submitNow ? 'SUBMIT' : 'CREATE', null, status);
+    const doc = await loadDoc(m, id);
+    if (submitNow) await sendTrigger(m.triggers.submit, notifyData(m, doc, user), notifyOpts(m, doc));
+    res.json({ id, doc });
+  }),
+);
+
+// ------------------------------------------------------------------ update (draft)
+router.put(
+  '/:module/:id',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (doc.status !== 'DRAFT') throw new HttpError(400, 'Hanya dokumen DRAFT yang dapat diubah');
+    if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
+    const { header, items } = await sanitize(m, req.body);
+    const cols = Object.keys(header);
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      if (cols.length)
+        await conn.query(`UPDATE ${m.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [
+          ...cols.map((c) => header[c]),
+          doc.id,
+        ]);
+      await writeItems(conn, m, doc.id, items);
+      await conn.commit();
+    } catch (e) {
+      await conn.rollback();
+      throw e;
+    } finally {
+      conn.release();
+    }
+    res.json({ ok: true });
+  }),
+);
+
+async function setStatus(m: ModuleDef, id: number, fields: Record<string, any>) {
+  const cols = Object.keys(fields);
+  await exec(`UPDATE ${m.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')}, last_action_at = NOW() WHERE id = ?`, [
+    ...cols.map((c) => fields[c]),
+    id,
+  ]);
+}
+
+async function currentItems(m: ModuleDef, id: number) {
+  return m.itemsTable ? q<any>(`SELECT * FROM ${m.itemsTable} WHERE parent_id = ? ORDER BY sort_order, id`, [id]) : [];
+}
+
+// ------------------------------------------------------------------ submit
+router.post(
+  '/:module/:id/submit',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (doc.status !== 'DRAFT') throw new HttpError(400, 'Dokumen sudah diajukan');
+    if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
+    const items = await currentItems(m, doc.id);
+    validate(m, doc, items);
+    const status = activeSteps(m, !!doc.adh_approval_active)[0].status;
+    await setStatus(m, doc.id, { status, submitted_at: new Date(), revision_notes: null, parallel_approvals: '[]' });
+    await log(m, doc.id, user, 'SUBMIT', 'DRAFT', status);
+    const fresh = await loadDoc(m, doc.id);
+    await sendTrigger(m.triggers.submit, notifyData(m, fresh, user), notifyOpts(m, fresh));
+    res.json({ ok: true, status });
+  }),
+);
+
+// ------------------------------------------------------------------ approve
+router.post(
+  '/:module/:id/approve',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canActOnStep(m, doc, user, { allowSuperAdmin: true }))
+      throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
+    const step = findStep(m, doc.status)!;
+    const notes: string | undefined = req.body?.notes;
+
+    // Verifikasi item per baris (Kabeng)
+    const itemApprovals: Record<string, boolean> | undefined = req.body?.item_approvals;
+    if (step.itemVerification && itemApprovals && m.itemsTable) {
+      const items = await currentItems(m, doc.id);
+      for (const it of items) if (String(it.id) in itemApprovals) it.is_approved = itemApprovals[String(it.id)] ? 1 : 0;
+      if (!items.some((it) => it.is_approved)) throw new HttpError(400, 'Minimal satu item harus disetujui');
+      const header: Record<string, any> = { ...doc };
+      m.compute?.(header, items);
+      for (const it of items) await exec(`UPDATE ${m.itemsTable} SET is_approved = ? WHERE id = ?`, [it.is_approved, it.id]);
+      const totals: Record<string, any> = {};
+      for (const f of m.headerFields) if (f.computed && f.name !== m.numberField && header[f.name] !== undefined) totals[f.name] = header[f.name];
+      if (Object.keys(totals).length) await setStatus(m, doc.id, totals);
+    }
+
+    // Approval paralel: tunggu semua role
+    if (step.parallel) {
+      const done = new Set<string>(doc.parallel_approvals || []);
+      if (user.role === 'SUPER_ADMIN') step.roles.forEach((r) => done.add(r));
+      else done.add(user.role);
+      if (!step.roles.every((r) => done.has(r))) {
+        await setStatus(m, doc.id, { parallel_approvals: JSON.stringify([...done]) });
+        await log(m, doc.id, user, 'APPROVE', doc.status, doc.status, notes);
+        return res.json({ ok: true, status: doc.status, waiting: step.roles.filter((r) => !done.has(r)) });
+      }
+    }
+
+    const to = nextStatus(m, doc.status, !!doc.adh_approval_active);
+    await setStatus(m, doc.id, {
+      status: to,
+      parallel_approvals: '[]',
+      finished_at: to === 'FINISH' ? new Date() : null,
+    });
+    await log(m, doc.id, user, 'APPROVE', doc.status, to, notes);
+    const fresh = await loadDoc(m, doc.id);
+    const data = notifyData(m, fresh, user, notes);
+    if (to === 'FINISH') await sendTrigger(m.triggers.finish, data, notifyOpts(m, fresh));
+    else if (step.trigger) await sendTrigger(step.trigger, data, notifyOpts(m, fresh));
+    res.json({ ok: true, status: to });
+  }),
+);
+
+// ------------------------------------------------------------------ reject / revision
+for (const action of ['reject', 'revision'] as const) {
+  router.post(
+    `/:module/:id/${action}`,
+    ah(async (req, res) => {
+      const m = getModule(req.params.module);
+      const user = req.user!;
+      const doc = await loadDoc(m, Number(req.params.id));
+      if (!canActOnStep(m, doc, user, { allowSuperAdmin: true }))
+        throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
+      const notes = String(req.body?.notes || '').trim();
+      if (!notes) throw new HttpError(400, action === 'reject' ? 'Alasan penolakan wajib diisi' : 'Catatan revisi wajib diisi');
+      if (action === 'revision' && m.noDraft) throw new HttpError(400, 'Modul ini tidak mendukung revisi, gunakan Tolak');
+      const to = action === 'reject' ? 'REJECTED' : 'DRAFT';
+      await setStatus(m, doc.id, {
+        status: to,
+        parallel_approvals: '[]',
+        ...(action === 'reject' ? { rejection_reason: notes } : { revision_notes: notes }),
+      });
+      await log(m, doc.id, user, action === 'reject' ? 'REJECT' : 'REVISION', doc.status, to, notes);
+      const fresh = await loadDoc(m, doc.id);
+      await sendTrigger(action === 'reject' ? 'REQUEST_REJECT' : 'REQUEST_REVISION', notifyData(m, fresh, user, notes), notifyOpts(m, fresh));
+      res.json({ ok: true, status: to });
+    }),
+  );
+}
+
+// ------------------------------------------------------------------ rollback (SUPER_ADMIN, <= 15 hari)
+router.post(
+  '/:module/:id/rollback',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    if (user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Rollback khusus Super Admin');
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (doc.status === 'DRAFT') throw new HttpError(400, 'Dokumen draft tidak bisa di-rollback');
+    const last = await one<any>(
+      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action <> 'ROLLBACK' AND status_to = ? ORDER BY id DESC LIMIT 1",
+      [m.key, doc.id, doc.status],
+    );
+    if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
+    const age = (Date.now() - new Date(last.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000;
+    if (age > ROLLBACK_MAX_DAYS) throw new HttpError(400, `Rollback hanya untuk persetujuan maksimal ${ROLLBACK_MAX_DAYS} hari`);
+    await setStatus(m, doc.id, { status: last.status_from, parallel_approvals: '[]', finished_at: null });
+    await log(m, doc.id, user, 'ROLLBACK', doc.status, last.status_from, req.body?.notes);
+    res.json({ ok: true, status: last.status_from });
+  }),
+);
+
+// ------------------------------------------------------------------ print mark
+router.post(
+  '/:module/:id/print',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canView(req.user!, doc)) throw new HttpError(403, 'Tidak berhak');
+    await exec(`UPDATE ${m.table} SET print_status = 'PRINTED', printed_by = ?, printed_at = NOW() WHERE id = ?`, [
+      req.user!.display_name,
+      doc.id,
+    ]);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------------ invoice pengganti (cancel invoice)
+router.post(
+  '/cancel_invoice/:id/replacement',
+  ah(async (req, res) => {
+    const m = MODULES.cancel_invoice;
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (doc.status !== 'FINISH') throw new HttpError(400, 'Invoice pengganti hanya untuk pengajuan yang sudah selesai');
+    if (doc.submitted_by !== user.id && !['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role))
+      throw new HttpError(403, 'Tidak berhak');
+    const no = String(req.body?.no_invoice_pengganti || '').trim().toUpperCase();
+    if (!no) throw new HttpError(400, 'Nomor invoice pengganti wajib diisi');
+    await exec(
+      'UPDATE cancel_invoices SET no_invoice_pengganti = ?, no_invoice_pengganti_at = NOW(), no_invoice_pengganti_by = ? WHERE id = ?',
+      [no, user.display_name, doc.id],
+    );
+    await log(m, doc.id, user, 'REPLACEMENT', doc.status, doc.status, `Invoice pengganti: ${no}`);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------------ delete (soft)
+router.delete(
+  '/:module/:id',
+  ah(async (req: Request, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    const admin = ['SUPER_ADMIN', 'HO_ADMIN', 'MANAGER'].includes(user.role);
+    const own =
+      (doc.submitted_by === user.id || (user.role === 'KABENG' && user.cabang_ids.includes(Number(doc.cabang_id)))) &&
+      ['DRAFT', 'WAITING_KABENG', 'REJECTED'].includes(doc.status);
+    if (!admin && !own) throw new HttpError(403, 'Dokumen tidak dapat dihapus pada status ini');
+    await exec(`UPDATE ${m.table} SET deleted_at = NOW() WHERE id = ?`, [doc.id]);
+    await log(m, doc.id, user, 'DELETE', doc.status, null);
+    res.json({ ok: true });
+  }),
+);

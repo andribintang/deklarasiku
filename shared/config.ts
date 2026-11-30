@@ -1,0 +1,541 @@
+// Konfigurasi bersama (dipakai backend & frontend):
+// role, status, alur approval, dan definisi field setiap modul transaksi.
+
+export const ROLES = [
+  'ADMIN_CABANG',
+  'KABENG',
+  'ADH',
+  'KOORDINATOR_HO',
+  'HO_ADMIN',
+  'SERVICE_MANAGER',
+  'OPERATIONAL_MANAGER',
+  'FINANCE_MANAGER',
+  'MANAGER',
+  'SUPER_ADMIN',
+] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ROLE_LABELS: Record<Role, string> = {
+  ADMIN_CABANG: 'Admin Cabang / Kasir',
+  KABENG: 'Kepala Bengkel',
+  ADH: 'Admin Head (ADH)',
+  KOORDINATOR_HO: 'Koordinator HO',
+  HO_ADMIN: 'Admin Pusat (HO)',
+  SERVICE_MANAGER: 'Service Manajer',
+  OPERATIONAL_MANAGER: 'Manajer Operasional',
+  FINANCE_MANAGER: 'Manajer Finance',
+  MANAGER: 'Manajer / GM',
+  SUPER_ADMIN: 'Super Admin',
+};
+
+/** Role cabang: datanya dibatasi cabang miliknya. */
+export const BRANCH_ROLES: Role[] = ['ADMIN_CABANG', 'KABENG', 'ADH'];
+/** Role pusat: melihat semua cabang. */
+export const HO_ROLES: Role[] = ROLES.filter((r) => !BRANCH_ROLES.includes(r));
+/** Role yang boleh mengelola user, pengaturan, template WA. */
+export const ADMIN_ROLES: Role[] = ['SUPER_ADMIN', 'HO_ADMIN', 'MANAGER'];
+/** Role yang boleh mengelola master data HO (kategori, karyawan, dll). */
+export const MASTER_ROLES: Role[] = ['SUPER_ADMIN', 'HO_ADMIN', 'MANAGER', 'KOORDINATOR_HO'];
+
+export const isBranchRole = (r: Role) => BRANCH_ROLES.includes(r);
+
+export type Status = string;
+
+export const STATUS_LABELS: Record<string, string> = {
+  DRAFT: 'Draft',
+  WAITING_KABENG: 'Menunggu Kabeng',
+  WAITING_ADH: 'Menunggu ADH',
+  WAITING_HO: 'Menunggu HO',
+  WAITING_SERVICE_MANAGER: 'Menunggu Service Manager',
+  WAITING_OPERATIONAL: 'Menunggu Manajer Operasional',
+  WAITING_FINANCE: 'Menunggu Finance',
+  FINISH: 'Selesai',
+  REJECTED: 'Ditolak',
+};
+
+export interface FlowStep {
+  status: string;
+  label: string;
+  roles: Role[];
+  /** Semua role di `roles` harus menyetujui (paralel) sebelum lanjut. */
+  parallel?: boolean;
+  /** Langkah hanya aktif jika cabang mengaktifkan approval ADH. */
+  adhOnly?: boolean;
+  /** Approver boleh mencentang/menolak item per baris. */
+  itemVerification?: boolean;
+  /** Trigger WA saat langkah ini disetujui. */
+  trigger?: string;
+}
+
+export type FieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'money'
+  | 'percent'
+  | 'date'
+  | 'select'
+  | 'lookup'
+  | 'file'
+  | 'phone';
+
+export interface Field {
+  name: string;
+  label: string;
+  type: FieldType;
+  required?: boolean;
+  options?: string[];
+  /** Untuk type lookup: sumber master data */
+  lookup?: LookupKey;
+  /** Kolom di master yang disalin saat lookup dipilih: {fieldTujuan: kolomMaster} */
+  fill?: Record<string, string>;
+  /** Field dihitung otomatis (read-only di form) */
+  computed?: boolean;
+  /** Tampilkan di tabel daftar */
+  list?: boolean;
+  uppercase?: boolean;
+  default?: unknown;
+  placeholder?: string;
+  /** Lebar kolom di grid form (1-4) */
+  span?: number;
+}
+
+export type LookupKey =
+  | 'expense_categories_bengkel'
+  | 'expense_categories_pihak_ketiga'
+  | 'expense_categories_kegiatan'
+  | 'master_items'
+  | 'master_parts'
+  | 'vendors'
+  | 'mediators'
+  | 'incentive_categories'
+  | 'alasan_cancel';
+
+export type ModuleKey =
+  | 'workshop'
+  | 'third_party'
+  | 'sparepart'
+  | 'mediator'
+  | 'service_activity'
+  | 'cancel_invoice';
+
+export interface ModuleDef {
+  key: ModuleKey;
+  title: string;
+  shortTitle: string;
+  path: string;
+  table: string;
+  itemsTable?: string;
+  numberField: string;
+  dateField: string;
+  prefix: string;
+  /** Pengajuan langsung masuk WAITING_KABENG tanpa draft */
+  noDraft?: boolean;
+  steps: FlowStep[];
+  triggers: { submit: string; finish: string };
+  totalField: string;
+  headerFields: Field[];
+  itemFields?: Field[];
+  itemTitle?: string;
+  /** Role yang tidak boleh membuka modul */
+  deniedRoles?: Role[];
+  /** Hitung ulang field otomatis */
+  compute?: (header: Record<string, any>, items: Record<string, any>[]) => void;
+}
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const round = (n: number) => Math.round(n * 100) / 100;
+const approved = (it: Record<string, any>) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved) || it.is_approved === true;
+
+const kabeng = (trigger: string): FlowStep => ({
+  status: 'WAITING_KABENG',
+  label: 'Kepala Bengkel',
+  roles: ['KABENG'],
+  itemVerification: true,
+  trigger,
+});
+const adh = (trigger?: string): FlowStep => ({
+  status: 'WAITING_ADH',
+  label: 'ADH',
+  roles: ['ADH'],
+  adhOnly: true,
+  trigger,
+});
+
+export const MODULES: Record<ModuleKey, ModuleDef> = {
+  workshop: {
+    key: 'workshop',
+    title: 'Deklarasi Pengeluaran Bengkel',
+    shortTitle: 'Bengkel',
+    path: '/workshop-expenses',
+    table: 'workshop_expenses',
+    itemsTable: 'workshop_expense_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal_deklarasi',
+    prefix: 'DKB',
+    steps: [
+      kabeng('EXPENSE_KABENG_APPROVE'),
+      adh(),
+      { status: 'WAITING_SERVICE_MANAGER', label: 'Service Manager', roles: ['SERVICE_MANAGER', 'MANAGER'] },
+    ],
+    triggers: { submit: 'EXPENSE_SUBMIT', finish: 'EXPENSE_FINISH' },
+    totalField: 'grand_total',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
+      { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
+      { name: 'grand_total', label: 'Grand Total', type: 'money', computed: true, list: true },
+    ],
+    itemTitle: 'Rincian Pengeluaran',
+    itemFields: [
+      { name: 'tanggal_transaksi', label: 'Tgl Transaksi', type: 'date', required: true },
+      { name: 'item_keterangan', label: 'Item / Keterangan', type: 'lookup', lookup: 'master_items', required: true, uppercase: true },
+      { name: 'kategori_id', label: 'Kategori', type: 'lookup', lookup: 'expense_categories_bengkel', fill: { no_akun: 'no_akun' }, required: true },
+      { name: 'no_akun', label: 'No. Akun', type: 'text', computed: true },
+      { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
+      { name: 'harga', label: 'Harga', type: 'money', required: true },
+      { name: 'subtotal', label: 'Subtotal', type: 'money', computed: true },
+      { name: 'catatan', label: 'Catatan', type: 'text' },
+    ],
+    compute(h, items) {
+      for (const it of items) it.subtotal = round(num(it.qty) * num(it.harga));
+      h.grand_total = round(items.filter(approved).reduce((s, it) => s + num(it.subtotal), 0));
+    },
+  },
+  third_party: {
+    key: 'third_party',
+    title: 'Deklarasi Jasa Pihak Ke-3',
+    shortTitle: 'Pihak Ke-3',
+    path: '/third-party-expenses',
+    table: 'third_party_expenses',
+    itemsTable: 'third_party_expense_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal_deklarasi',
+    prefix: 'DPK',
+    steps: [
+      kabeng('THIRD_PARTY_KABENG_APPROVE'),
+      adh(),
+      { status: 'WAITING_SERVICE_MANAGER', label: 'Service Manager', roles: ['SERVICE_MANAGER', 'MANAGER'] },
+    ],
+    triggers: { submit: 'THIRD_PARTY_SUBMIT', finish: 'THIRD_PARTY_FINISH' },
+    totalField: 'grand_total_beli',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
+      { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
+      { name: 'grand_total_beli', label: 'Total Beli', type: 'money', computed: true, list: true },
+      { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true, list: true },
+    ],
+    itemTitle: 'Rincian Pekerjaan Pihak Ke-3',
+    itemFields: [
+      { name: 'tanggal_transaksi', label: 'Tgl Transaksi', type: 'date', required: true },
+      { name: 'item_pekerjaan', label: 'Item Pekerjaan', type: 'text', required: true, uppercase: true },
+      { name: 'kategori_id', label: 'Kategori', type: 'lookup', lookup: 'expense_categories_pihak_ketiga', fill: { no_akun: 'no_akun' }, required: true },
+      { name: 'no_akun', label: 'No. Akun', type: 'text', computed: true },
+      { name: 'no_work_order', label: 'No. WO', type: 'text', uppercase: true },
+      { name: 'no_polisi', label: 'No. Polisi', type: 'text', uppercase: true },
+      { name: 'vendor_id', label: 'Vendor', type: 'lookup', lookup: 'vendors', fill: { nama_vendor: 'name' }, required: true },
+      { name: 'nama_vendor', label: 'Nama Vendor', type: 'text', computed: true },
+      { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
+      { name: 'harga_beli', label: 'Harga Beli', type: 'money', required: true },
+      { name: 'subtotal_beli', label: 'Subtotal Beli', type: 'money', computed: true },
+      { name: 'harga_jual', label: 'Harga Jual', type: 'money' },
+      { name: 'subtotal_jual', label: 'Subtotal Jual', type: 'money', computed: true },
+      { name: 'catatan', label: 'Catatan', type: 'text' },
+    ],
+    compute(h, items) {
+      for (const it of items) {
+        it.subtotal_beli = round(num(it.qty) * num(it.harga_beli));
+        it.subtotal_jual = round(num(it.qty) * num(it.harga_jual));
+      }
+      const ok = items.filter(approved);
+      h.grand_total_beli = round(ok.reduce((s, it) => s + num(it.subtotal_beli), 0));
+      h.grand_total_jual = round(ok.reduce((s, it) => s + num(it.subtotal_jual), 0));
+    },
+  },
+  sparepart: {
+    key: 'sparepart',
+    title: 'Pembelian Spare Part (APR)',
+    shortTitle: 'Spare Part',
+    path: '/sparepart-purchases',
+    table: 'sparepart_purchases',
+    itemsTable: 'sparepart_purchase_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal',
+    prefix: 'APR',
+    steps: [
+      kabeng('SPAREPART_KABENG_APPROVE'),
+      adh(),
+      {
+        status: 'WAITING_HO',
+        label: 'Koordinator HO + Service Manager',
+        roles: ['KOORDINATOR_HO', 'SERVICE_MANAGER'],
+        parallel: true,
+      },
+    ],
+    triggers: { submit: 'SPAREPART_SUBMIT', finish: 'SPAREPART_FINISH' },
+    totalField: 'grand_total_cost',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
+      { name: 'nomor_apr', label: 'Nomor APR', type: 'text', uppercase: true, list: true },
+      { name: 'supplier_id', label: 'Supplier', type: 'lookup', lookup: 'vendors', fill: { supplier: 'name' }, required: true },
+      { name: 'supplier', label: 'Nama Supplier', type: 'text', computed: true, list: true },
+      { name: 'grand_total_cost', label: 'Total Cost', type: 'money', computed: true, list: true },
+      { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true },
+    ],
+    itemTitle: 'Daftar Spare Part',
+    itemFields: [
+      { name: 'part_number', label: 'Part Number', type: 'lookup', lookup: 'master_parts', fill: { description: 'description', harga_het: 'het' }, required: true, uppercase: true },
+      { name: 'description', label: 'Deskripsi', type: 'text', required: true },
+      { name: 'harga_het', label: 'HET', type: 'money', required: true },
+      { name: 'diskon', label: 'Diskon %', type: 'percent', default: 0 },
+      { name: 'cost', label: 'Cost', type: 'money', computed: true },
+      { name: 'up_harga', label: 'Up Harga %', type: 'percent', default: 0 },
+      { name: 'harga_jual', label: 'Harga Jual', type: 'money', computed: true },
+      { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
+      { name: 'subtotal', label: 'Subtotal Cost', type: 'money', computed: true },
+      { name: 'subtotal_jual', label: 'Subtotal Jual', type: 'money', computed: true },
+    ],
+    compute(h, items) {
+      for (const it of items) {
+        it.cost = round(num(it.harga_het) * (1 - num(it.diskon) / 100));
+        it.harga_jual = round(num(it.cost) * (1 + num(it.up_harga) / 100));
+        it.subtotal = round(num(it.cost) * num(it.qty));
+        it.subtotal_jual = round(num(it.harga_jual) * num(it.qty));
+      }
+      const ok = items.filter(approved);
+      h.grand_total_cost = round(ok.reduce((s, it) => s + num(it.subtotal), 0));
+      h.grand_total_jual = round(ok.reduce((s, it) => s + num(it.subtotal_jual), 0));
+    },
+  },
+  mediator: {
+    key: 'mediator',
+    title: 'Pengajuan Fee Mediator',
+    shortTitle: 'Fee Mediator',
+    path: '/external-incentives',
+    table: 'external_incentives',
+    itemsTable: 'external_incentive_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal',
+    prefix: 'FMD',
+    steps: [
+      kabeng('MEDIATOR_KABENG_APPROVE'),
+      adh(),
+      { status: 'WAITING_HO', label: 'Service Manager', roles: ['SERVICE_MANAGER'] },
+      { status: 'WAITING_OPERATIONAL', label: 'Manajer Operasional', roles: ['OPERATIONAL_MANAGER'] },
+      { status: 'WAITING_FINANCE', label: 'Manajer Finance', roles: ['FINANCE_MANAGER'] },
+    ],
+    triggers: { submit: 'MEDIATOR_SUBMIT', finish: 'MEDIATOR_FINISH' },
+    totalField: 'grand_total',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
+      { name: 'kategori_insentif_id', label: 'Kategori Insentif', type: 'lookup', lookup: 'incentive_categories', required: true },
+      { name: 'mediator_id', label: 'Mediator', type: 'lookup', lookup: 'mediators', required: true, fill: { nama_mediator: 'nama', bank_name: 'rekening_bank', bank_account_no: 'rekening_nomor', bank_account_name: 'rekening_nama', ktp_url: 'ktp_url' } },
+      { name: 'nama_mediator', label: 'Nama Mediator', type: 'text', computed: true, list: true },
+      { name: 'nama_customer', label: 'Nama Customer / Instansi', type: 'text', required: true, list: true },
+      { name: 'alamat_instansi', label: 'Alamat Instansi', type: 'text' },
+      { name: 'lokasi_event', label: 'Lokasi Event', type: 'text' },
+      { name: 'fee_perunit', label: 'Fee per Unit', type: 'money', required: true },
+      { name: 'payment_method', label: 'Metode Pembayaran', type: 'select', options: ['TRANSFER', 'CASH'], default: 'TRANSFER', required: true },
+      { name: 'alasan_cash', label: 'Alasan Cash', type: 'text' },
+      { name: 'bank_name', label: 'Bank', type: 'text' },
+      { name: 'bank_account_no', label: 'No. Rekening', type: 'text' },
+      { name: 'bank_account_name', label: 'Atas Nama', type: 'text' },
+      { name: 'ktp_url', label: 'Foto KTP', type: 'file' },
+      { name: 'total_unit', label: 'Total Unit', type: 'number', computed: true, list: true },
+      { name: 'grand_total', label: 'Grand Total', type: 'money', computed: true, list: true },
+    ],
+    itemTitle: 'Daftar Unit / Invoice',
+    itemFields: [
+      { name: 'plat_nomor', label: 'Plat Nomor', type: 'text', required: true, uppercase: true },
+      { name: 'no_invoice', label: 'No. Invoice', type: 'text', required: true, uppercase: true },
+      { name: 'nominal_fee', label: 'Nominal Fee', type: 'money', required: true },
+    ],
+    compute(h, items) {
+      items.forEach((it, i) => {
+        it.no_urut = i + 1;
+        if (!num(it.nominal_fee) && num(h.fee_perunit)) it.nominal_fee = num(h.fee_perunit);
+      });
+      h.total_unit = items.length;
+      h.grand_total = round(items.reduce((s, it) => s + num(it.nominal_fee), 0));
+    },
+  },
+  service_activity: {
+    key: 'service_activity',
+    title: 'Deklarasi Kegiatan Servis',
+    shortTitle: 'Kegiatan Servis',
+    path: '/service-activities',
+    table: 'service_activity_declarations',
+    itemsTable: 'service_activity_items',
+    numberField: 'nomor_deklarasi',
+    dateField: 'tanggal_deklarasi',
+    prefix: 'DKS',
+    steps: [
+      kabeng('SERVICE_ACTIVITY_KABENG_APPROVE'),
+      adh(),
+      { status: 'WAITING_HO', label: 'Service Manager', roles: ['SERVICE_MANAGER'], trigger: 'SERVICE_ACTIVITY_HO_APPROVE' },
+      { status: 'WAITING_FINANCE', label: 'Manajer Finance', roles: ['FINANCE_MANAGER'] },
+    ],
+    triggers: { submit: 'SERVICE_ACTIVITY_SUBMIT', finish: 'SERVICE_ACTIVITY_FINISH' },
+    totalField: 'total_pengeluaran',
+    headerFields: [
+      { name: 'nomor_deklarasi', label: 'Nomor Deklarasi', type: 'text', computed: true, list: true },
+      { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
+      { name: 'nama_kegiatan', label: 'Nama Kegiatan', type: 'text', required: true, list: true, span: 2 },
+      { name: 'kategori_kegiatan', label: 'Kategori Kegiatan', type: 'select', options: ['SERVICE KUNJUNG', 'BAKTI SOSIAL', 'PAMERAN', 'GATHERING', 'SERVICE GRATIS', 'LAINNYA'], required: true },
+      { name: 'nama_pic', label: 'Nama PIC', type: 'text', required: true },
+      { name: 'no_hp_pic', label: 'No. HP PIC', type: 'phone' },
+      { name: 'tanggal_mulai', label: 'Tanggal Mulai', type: 'date', required: true },
+      { name: 'tanggal_selesai', label: 'Tanggal Selesai', type: 'date', required: true },
+      { name: 'lokasi_kegiatan', label: 'Lokasi Kegiatan', type: 'text', required: true },
+      { name: 'nama_instansi_mitra', label: 'Instansi Mitra', type: 'text' },
+      { name: 'tim_peserta', label: 'Tim Peserta (satu nama per baris: Nama - Jabatan)', type: 'textarea', span: 2 },
+      { name: 'target_unit_entry', label: 'Target Unit Entry', type: 'number' },
+      { name: 'actual_unit_entry', label: 'Actual Unit Entry', type: 'number', list: true },
+      { name: 'target_revenue', label: 'Target Revenue', type: 'money' },
+      { name: 'pendapatan_jasa', label: 'Pendapatan Jasa', type: 'money' },
+      { name: 'pendapatan_part', label: 'Pendapatan Part', type: 'money' },
+      { name: 'actual_revenue', label: 'Actual Revenue', type: 'money', computed: true, list: true },
+      { name: 'achievement_rate', label: 'Achievement (%)', type: 'percent', computed: true },
+      { name: 'total_pengeluaran', label: 'Total Pengeluaran', type: 'money', computed: true, list: true },
+      { name: 'cost_per_unit', label: 'Cost per Unit (Rp/UE)', type: 'money', computed: true },
+      { name: 'laba_operasional', label: 'Laba Operasional', type: 'money', computed: true },
+      { name: 'catatan_hasil', label: 'Catatan Hasil', type: 'textarea', span: 2 },
+    ],
+    itemTitle: 'Rincian Biaya Kegiatan',
+    itemFields: [
+      { name: 'keterangan', label: 'Keterangan Biaya', type: 'text', required: true, uppercase: true },
+      { name: 'kategori_id', label: 'Kategori', type: 'lookup', lookup: 'expense_categories_kegiatan', fill: { no_akun: 'no_akun' } },
+      { name: 'no_akun', label: 'No. Akun', type: 'text', computed: true },
+      { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
+      { name: 'harga', label: 'Harga', type: 'money', required: true },
+      { name: 'subtotal', label: 'Subtotal', type: 'money', computed: true },
+    ],
+    compute(h, items) {
+      for (const it of items) it.subtotal = round(num(it.qty) * num(it.harga));
+      h.total_pengeluaran = round(items.reduce((s, it) => s + num(it.subtotal), 0));
+      h.actual_revenue = round(num(h.pendapatan_jasa) + num(h.pendapatan_part));
+      h.achievement_rate = num(h.target_revenue) ? round((h.actual_revenue / num(h.target_revenue)) * 100) : 0;
+      h.cost_per_unit = num(h.actual_unit_entry) ? round(h.total_pengeluaran / num(h.actual_unit_entry)) : 0;
+      h.laba_operasional = round(h.actual_revenue - h.total_pengeluaran);
+    },
+  },
+  cancel_invoice: {
+    key: 'cancel_invoice',
+    title: 'Pembatalan Faktur (Cancel Invoice)',
+    shortTitle: 'Cancel Invoice',
+    path: '/submit',
+    table: 'cancel_invoices',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal_invoice',
+    prefix: 'CIV',
+    noDraft: true,
+    deniedRoles: ['ADH', 'FINANCE_MANAGER'],
+    steps: [
+      { status: 'WAITING_KABENG', label: 'Kepala Bengkel', roles: ['KABENG'], trigger: 'KABENG_APPROVE' },
+      { ...adh('ADH_APPROVE') },
+      { status: 'WAITING_HO', label: 'HO', roles: ['HO_ADMIN', 'KOORDINATOR_HO', 'SERVICE_MANAGER', 'MANAGER'] },
+    ],
+    triggers: { submit: 'ADMIN_REQUEST', finish: 'HO_DECISION' },
+    totalField: 'amount',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true },
+      { name: 'tanggal_invoice', label: 'Tanggal Invoice', type: 'date', required: true, list: true },
+      { name: 'no_work_order', label: 'No. Work Order', type: 'text', required: true, uppercase: true },
+      { name: 'no_invoice', label: 'No. Invoice', type: 'text', required: true, uppercase: true, list: true },
+      { name: 'no_invoice_2', label: 'No. Invoice 2', type: 'text', uppercase: true },
+      { name: 'nama_konsumen', label: 'Nama Konsumen', type: 'text', required: true, list: true },
+      { name: 'no_polisi', label: 'No. Polisi', type: 'text', required: true, uppercase: true, list: true },
+      { name: 'no_mesin', label: 'No. Mesin', type: 'text', uppercase: true },
+      { name: 'no_hp_konsumen', label: 'No. HP Konsumen', type: 'phone' },
+      { name: 'nama_mekanik', label: 'Nama Mekanik', type: 'text' },
+      { name: 'alasan_cancel', label: 'Alasan Cancel', type: 'lookup', lookup: 'alasan_cancel', required: true, list: true },
+      { name: 'amount', label: 'Nominal Invoice', type: 'money', required: true, list: true },
+      { name: 'attachment_url', label: 'Lampiran', type: 'file' },
+      { name: 'no_invoice_pengganti', label: 'No. Invoice Pengganti', type: 'text', computed: true, list: true },
+    ],
+  },
+};
+
+export const MODULE_LIST = Object.values(MODULES);
+
+/** Langkah aktif untuk sebuah cabang (melewati ADH jika tidak aktif). */
+export function activeSteps(mod: ModuleDef, adhActive: boolean): FlowStep[] {
+  return mod.steps.filter((s) => !s.adhOnly || adhActive);
+}
+
+export function nextStatus(mod: ModuleDef, current: string, adhActive: boolean): string {
+  const steps = activeSteps(mod, adhActive);
+  const idx = steps.findIndex((s) => s.status === current);
+  if (idx === -1) return steps[0]?.status ?? 'FINISH';
+  return steps[idx + 1]?.status ?? 'FINISH';
+}
+
+export function findStep(mod: ModuleDef, status: string) {
+  return mod.steps.find((s) => s.status === status);
+}
+
+/** Apakah user dengan role & cabang ini wajib bertindak atas dokumen. */
+export function canActOnStep(
+  mod: ModuleDef,
+  doc: { status: string; cabang_id: number | string; parallel_approvals?: string[] | null },
+  user: { role: Role; cabang_ids: (number | string)[] },
+  opts: { allowSuperAdmin?: boolean } = {},
+): boolean {
+  const step = findStep(mod, doc.status);
+  if (!step) return false;
+  if (opts.allowSuperAdmin && user.role === 'SUPER_ADMIN') return true;
+  if (!step.roles.includes(user.role)) return false;
+  if (isBranchRole(user.role) && !user.cabang_ids.map(String).includes(String(doc.cabang_id))) return false;
+  if (step.parallel && (doc.parallel_approvals || []).includes(user.role)) return false;
+  return true;
+}
+
+export const TRIGGER_EVENTS = [
+  'ADMIN_REQUEST',
+  'ADH_APPROVE',
+  'KABENG_APPROVE',
+  'HO_DECISION',
+  'EXPENSE_SUBMIT',
+  'EXPENSE_KABENG_APPROVE',
+  'EXPENSE_FINISH',
+  'THIRD_PARTY_SUBMIT',
+  'THIRD_PARTY_KABENG_APPROVE',
+  'THIRD_PARTY_FINISH',
+  'MEDIATOR_SUBMIT',
+  'MEDIATOR_KABENG_APPROVE',
+  'MEDIATOR_FINISH',
+  'SPAREPART_SUBMIT',
+  'SPAREPART_KABENG_APPROVE',
+  'SPAREPART_FINISH',
+  'SERVICE_ACTIVITY_SUBMIT',
+  'SERVICE_ACTIVITY_KABENG_APPROVE',
+  'SERVICE_ACTIVITY_HO_APPROVE',
+  'SERVICE_ACTIVITY_FINISH',
+  'REQUEST_REVISION',
+  'REQUEST_REJECT',
+] as const;
+export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
+
+export const ROLLBACK_MAX_DAYS = 15;
+
+/** Sumber data untuk field lookup (autocomplete) */
+export const LOOKUPS: Record<
+  LookupKey,
+  { table: string; value: string; label: string; sub?: string; where?: string; freeText?: boolean }
+> = {
+  expense_categories_bengkel: { table: 'expense_categories', value: 'id', label: 'nama_kategori', sub: 'no_akun', where: "jenis = 'BENGKEL' AND status = 'ACTIVE'" },
+  expense_categories_pihak_ketiga: { table: 'expense_categories', value: 'id', label: 'nama_kategori', sub: 'no_akun', where: "jenis = 'PIHAK_KETIGA' AND status = 'ACTIVE'" },
+  expense_categories_kegiatan: { table: 'expense_categories', value: 'id', label: 'nama_kategori', sub: 'no_akun', where: "status = 'ACTIVE' AND is_service_activity = 1" },
+  master_items: { table: 'master_items', value: 'nama_item', label: 'nama_item', sub: 'kategori', where: "status = 'ACTIVE'", freeText: true },
+  master_parts: { table: 'master_parts', value: 'part_number', label: 'part_number', sub: 'description', freeText: true },
+  vendors: { table: 'vendors', value: 'id', label: 'name', sub: 'phone_number' },
+  mediators: { table: 'mediators', value: 'id', label: 'nama', sub: 'no_hp' },
+  incentive_categories: { table: 'incentive_categories', value: 'id', label: 'name' },
+  alasan_cancel: { table: 'alasan_cancel', value: 'alasan', label: 'alasan', sub: 'keterangan', freeText: true },
+};

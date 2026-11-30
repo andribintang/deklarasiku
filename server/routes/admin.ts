@@ -1,0 +1,377 @@
+import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import multer from 'multer';
+import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireRole } from '../auth.js';
+import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js';
+import { env } from '../env.js';
+import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
+import { enqueueWA, FALLBACK_TEMPLATES, fonnteDevices, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
+
+export const router = Router();
+
+const COMPANY_DEFAULT = { name: 'Bintang Motor', logoUrl: '', address: '', phone: '' };
+
+// ------------------------------------------------------------ publik (tanpa login)
+router.get('/health', (_req, res) => res.json({ status: 'ok' }));
+router.get(
+  '/health/db',
+  ah(async (_req, res) => {
+    const r = await one<any>('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()');
+    res.json({ status: 'ok', tables: r?.n });
+  }),
+);
+router.get(
+  '/public/bootstrap',
+  ah(async (_req, res) => {
+    res.json({
+      company: await getSetting('company', COMPANY_DEFAULT),
+      cabang: await q("SELECT id, name, code FROM cabang WHERE is_active = 1 ORDER BY name"),
+    });
+  }),
+);
+
+// ------------------------------------------------------------ upload file (KTP, lampiran, logo)
+const uploadDir = path.resolve(env.UPLOAD_DIR);
+fs.mkdirSync(uploadDir, { recursive: true });
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${path.extname(file.originalname).toLowerCase().slice(0, 8)}`),
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = /^(image\/(png|jpe?g|webp|gif)|application\/pdf)$/.test(file.mimetype);
+    if (ok) cb(null, true);
+    else cb(new HttpError(400, 'Hanya gambar (png/jpg/webp) atau PDF, maks 5MB'));
+  },
+});
+router.post(
+  '/upload',
+  requireAuth(),
+  upload.single('file'),
+  ah(async (req, res) => {
+    if (!req.file) throw new HttpError(400, 'File tidak ditemukan');
+    res.json({ url: `/uploads/${req.file.filename}` });
+  }),
+);
+
+// ------------------------------------------------------------ pengumuman & notifikasi user
+router.get(
+  '/messages/active',
+  requireAuth(),
+  ah(async (_req, res) => {
+    res.json({
+      headers: await q('SELECT * FROM header_messages WHERE is_active = 1 ORDER BY id DESC'),
+      popups: await q('SELECT * FROM popup_messages WHERE is_active = 1 ORDER BY id DESC'),
+    });
+  }),
+);
+router.get(
+  '/notifications',
+  requireAuth(),
+  ah(async (req, res) => {
+    res.json(await q('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50', [req.user!.id]));
+  }),
+);
+router.post(
+  '/notifications/read',
+  requireAuth(),
+  ah(async (req, res) => {
+    await exec('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [req.user!.id]);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------ manajemen user
+const users = Router();
+users.use(requireAuth(), requireRole(...ADMIN_ROLES));
+
+const pubUser = (u: any) => ({ ...u, password_hash: undefined, signature: undefined, cabang_ids: parseJson<number[]>(u.cabang_ids, []) });
+
+users.get(
+  '/',
+  ah(async (_req, res) => {
+    const rows = await q('SELECT u.*, c.name AS cabang_name FROM users u LEFT JOIN cabang c ON c.id = u.cabang_id ORDER BY u.display_name');
+    res.json(rows.map(pubUser));
+  }),
+);
+
+function userFields(b: any, actorRole: Role) {
+  const row: Record<string, any> = {};
+  if (b.display_name !== undefined) row.display_name = String(b.display_name).trim();
+  if (b.email !== undefined) row.email = String(b.email).trim().toLowerCase();
+  if (b.role !== undefined) {
+    if (!ROLES.includes(b.role)) throw new HttpError(400, 'Role tidak valid');
+    if (b.role === 'SUPER_ADMIN' && actorRole !== 'SUPER_ADMIN') throw new HttpError(403, 'Hanya Super Admin yang dapat membuat Super Admin');
+    row.role = b.role;
+  }
+  if (b.cabang_ids !== undefined) {
+    const ids = (Array.isArray(b.cabang_ids) ? b.cabang_ids : []).map(Number).filter(Boolean);
+    row.cabang_ids = JSON.stringify(ids);
+    row.cabang_id = ids[0] || null;
+  }
+  if (b.phone_number !== undefined) row.phone_number = normalizePhone(b.phone_number) || null;
+  if (b.area_operasional !== undefined) row.area_operasional = b.area_operasional || null;
+  if (b.wilayah !== undefined) row.wilayah = b.wilayah || null;
+  if (b.is_active !== undefined) row.is_active = b.is_active ? 1 : 0;
+  return row;
+}
+
+users.post(
+  '/',
+  ah(async (req, res) => {
+    const row = userFields(req.body, req.user!.role);
+    if (!row.email || !row.display_name) throw new HttpError(400, 'Nama dan email wajib diisi');
+    const pw = String(req.body.password || '');
+    if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
+    row.password_hash = await hashPassword(pw);
+    if (row.is_active === undefined) row.is_active = 1;
+    const cols = Object.keys(row);
+    const r = await exec(`INSERT INTO users (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map((c) => row[c])).catch((e) => {
+      if (e?.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Email sudah terdaftar');
+      throw e;
+    });
+    res.json({ ok: true, id: r.insertId });
+  }),
+);
+
+users.put(
+  '/:id',
+  ah(async (req, res) => {
+    const target = await one<any>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+    if (!target) throw new HttpError(404, 'User tidak ditemukan');
+    if (target.role === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Tidak dapat mengubah Super Admin');
+    const row = userFields(req.body, req.user!.role);
+    const cols = Object.keys(row);
+    if (cols.length) await exec(`UPDATE users SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), req.params.id]);
+    res.json({ ok: true });
+  }),
+);
+
+users.post(
+  '/:id/password',
+  ah(async (req, res) => {
+    const pw = String(req.body.password || '');
+    if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
+    await exec('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(pw), req.params.id]);
+    res.json({ ok: true });
+  }),
+);
+
+users.post(
+  '/:id/toggle',
+  ah(async (req, res) => {
+    if (Number(req.params.id) === req.user!.id) throw new HttpError(400, 'Tidak dapat menonaktifkan akun sendiri');
+    await exec('UPDATE users SET is_active = 1 - is_active WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  }),
+);
+
+users.post(
+  '/delete-bulk',
+  ah(async (req, res) => {
+    const ids: number[] = (req.body.ids || []).map(Number).filter((id: number) => id && id !== req.user!.id);
+    if (!ids.length) return res.json({ ok: true, deleted: 0 });
+    const r = await exec(`DELETE FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role <> 'SUPER_ADMIN'`, ids);
+    res.json({ ok: true, deleted: r.affectedRows });
+  }),
+);
+
+users.delete(
+  '/:id',
+  ah(async (req, res) => {
+    if (Number(req.params.id) === req.user!.id) throw new HttpError(400, 'Tidak dapat menghapus akun sendiri');
+    await exec("DELETE FROM users WHERE id = ? AND role <> 'SUPER_ADMIN'", [req.params.id]);
+    res.json({ ok: true });
+  }),
+);
+
+/** Daftar user ringkas (untuk impersonasi) */
+router.get(
+  '/users-lite',
+  requireAuth(),
+  requireRole('SUPER_ADMIN'),
+  ah(async (_req, res) => {
+    res.json(await q('SELECT u.id, u.display_name, u.email, u.role, c.name AS cabang_name FROM users u LEFT JOIN cabang c ON c.id = u.cabang_id WHERE u.is_active = 1 ORDER BY u.role, u.display_name'));
+  }),
+);
+
+router.use('/users', users);
+
+// ------------------------------------------------------------ pengaturan
+const settings = Router();
+settings.use(requireAuth(), requireRole(...ADMIN_ROLES));
+
+settings.get('/company', ah(async (_req, res) => res.json(await getSetting('company', COMPANY_DEFAULT))));
+settings.post(
+  '/company',
+  ah(async (req, res) => {
+    const { name, logoUrl, address, phone } = req.body || {};
+    await setSetting('company', { name, logoUrl, address, phone });
+    res.json({ ok: true });
+  }),
+);
+settings.get(
+  '/whatsapp',
+  ah(async (_req, res) => {
+    const s = await getSetting('whatsapp', WA_DEFAULT);
+    const stats = await q("SELECT status, COUNT(*) AS n FROM wa_queue GROUP BY status");
+    res.json({ ...s, envTokenSet: !!env.FONNTE_TOKEN, queue: stats });
+  }),
+);
+settings.post(
+  '/whatsapp',
+  ah(async (req, res) => {
+    const { token, isEnabled, superPhoneNumber, sendDelaySeconds } = req.body || {};
+    await setSetting('whatsapp', {
+      token: String(token || ''),
+      isEnabled: !!isEnabled,
+      superPhoneNumber: normalizePhone(superPhoneNumber),
+      sendDelaySeconds: Math.max(1, Number(sendDelaySeconds) || 5),
+    });
+    res.json({ ok: true });
+  }),
+);
+settings.post(
+  '/whatsapp/check',
+  ah(async (req, res) => {
+    const token = req.body?.token || (await getWASettings()).token;
+    if (!token) throw new HttpError(400, 'Token Fonnte belum diisi');
+    try {
+      res.json(await fonnteDevices(token));
+    } catch (e: any) {
+      throw new HttpError(502, 'Gagal menghubungi Fonnte: ' + e?.message);
+    }
+  }),
+);
+settings.get(
+  '/whatsapp/queue',
+  ah(async (_req, res) => res.json(await q('SELECT * FROM wa_queue ORDER BY id DESC LIMIT 100'))),
+);
+router.use('/settings', settings);
+
+/** Kirim WA manual (modal WA ke HO / pihak terkait) — semua user login */
+router.post(
+  '/notify',
+  requireAuth(),
+  ah(async (req, res) => {
+    const to = String(req.body?.to || '');
+    const message = String(req.body?.message || '').trim();
+    if (!message) throw new HttpError(400, 'Pesan kosong');
+    const s = await getWASettings();
+    if (!s.isEnabled) throw new HttpError(400, 'WhatsApp Gateway belum diaktifkan di Pengaturan');
+    if (!(await enqueueWA(to, message, 'MANUAL'))) throw new HttpError(400, 'Nomor WA tidak valid');
+    res.json({ ok: true, queued: true });
+  }),
+);
+
+// ------------------------------------------------------------ template WA
+const tpl = Router();
+tpl.use(requireAuth(), requireRole(...ADMIN_ROLES));
+
+tpl.get(
+  '/',
+  ah(async (_req, res) => {
+    const rows = await q<any>('SELECT * FROM template_wa');
+    const map = new Map(rows.map((r) => [r.trigger_event, r]));
+    res.json(
+      FALLBACK_TEMPLATES.map((f) => {
+        const r = map.get(f.trigger);
+        return r
+          ? { ...r, allowed_roles: parseJson(r.allowed_roles, []), isCustom: true }
+          : { trigger_event: f.trigger, name: f.name, category: f.category, content: f.content, allowed_roles: f.allowedRoles, isCustom: false };
+      }),
+    );
+  }),
+);
+
+tpl.put(
+  '/:trigger',
+  ah(async (req, res) => {
+    const f = FALLBACK_TEMPLATES.find((t) => t.trigger === req.params.trigger);
+    if (!f) throw new HttpError(404, 'Trigger tidak dikenal');
+    const { name, content, allowed_roles, description } = req.body || {};
+    if (!content) throw new HttpError(400, 'Isi template wajib diisi');
+    await exec(
+      `INSERT INTO template_wa (trigger_event, name, description, content, allowed_roles, category) VALUES (?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), content = VALUES(content), allowed_roles = VALUES(allowed_roles)`,
+      [f.trigger, name || f.name, description || null, content, JSON.stringify(allowed_roles || f.allowedRoles), f.category],
+    );
+    res.json({ ok: true });
+  }),
+);
+
+/** Sinkron: tambah template bawaan yang belum ada tanpa menimpa yang sudah diedit */
+tpl.post(
+  '/sync',
+  ah(async (_req, res) => {
+    let added = 0;
+    for (const f of FALLBACK_TEMPLATES) {
+      const r = await exec(
+        'INSERT IGNORE INTO template_wa (trigger_event, name, content, allowed_roles, category) VALUES (?,?,?,?,?)',
+        [f.trigger, f.name, f.content, JSON.stringify(f.allowedRoles), f.category],
+      );
+      added += r.affectedRows;
+    }
+    res.json({ ok: true, added });
+  }),
+);
+
+/** Reset semua template ke standar */
+tpl.post(
+  '/reset',
+  ah(async (_req, res) => {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('DELETE FROM template_wa');
+      for (const f of FALLBACK_TEMPLATES)
+        await conn.query('INSERT INTO template_wa (trigger_event, name, content, allowed_roles, category) VALUES (?,?,?,?,?)', [
+          f.trigger,
+          f.name,
+          f.content,
+          JSON.stringify(f.allowedRoles),
+          f.category,
+        ]);
+      await conn.commit();
+    } catch (e) {
+      await conn.rollback();
+      throw e;
+    } finally {
+      conn.release();
+    }
+    res.json({ ok: true });
+  }),
+);
+
+const SAMPLE = {
+  no_pengajuan: 'DKB-JKT/2611/0001',
+  cabang: 'BINTANG MOTOR JAKARTA',
+  nama_admin: 'Budi (Admin Cabang)',
+  tanggal: '2026-11-30',
+  total: 'Rp 1.250.000',
+  status: 'Menunggu Kabeng',
+  approver: 'Andi (KABENG)',
+  notes: 'Mohon lampirkan nota asli',
+  modul: 'Deklarasi Pengeluaran Bengkel',
+  no_invoice: 'INV-001234',
+  nama_konsumen: 'PT MAJU JAYA',
+  no_polisi: 'B 1234 XYZ',
+  alasan_cancel: 'SALAH INPUT',
+};
+
+tpl.post(
+  '/test',
+  ah(async (req, res) => {
+    const s = await getWASettings();
+    if (!s.token) throw new HttpError(400, 'Token Fonnte belum diisi');
+    const to = normalizePhone(req.body?.to || req.user!.phone_number || s.superPhoneNumber);
+    if (!to) throw new HttpError(400, 'Nomor tujuan uji coba kosong');
+    const msg = renderTemplate(String(req.body?.content || ''), { ...SAMPLE, link: env.APP_URL });
+    const r = await fonnteSend(s.token, to, msg);
+    res.json({ ok: r.ok, response: r.text });
+  }),
+);
+router.use('/templates', tpl);

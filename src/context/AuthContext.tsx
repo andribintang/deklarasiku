@@ -1,0 +1,83 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { api, TOKEN_KEY } from '../lib/api';
+import type { Role } from '../../shared/config';
+
+export interface User {
+  id: number;
+  email: string;
+  display_name: string;
+  role: Role;
+  cabang_id: number | null;
+  cabang_ids: number[];
+  phone_number: string | null;
+  is_active: boolean;
+  signature: string | null;
+  impersonated_by?: number | null;
+}
+
+interface AuthCtx {
+  user: User | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (data: Record<string, any>) => Promise<void>;
+  logout: () => void;
+  refresh: () => Promise<void>;
+  setSession: (token: string) => Promise<void>;
+  hasRole: (...roles: Role[]) => boolean;
+}
+
+const Ctx = createContext<AuthCtx>(null as any);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    if (!localStorage.getItem(TOKEN_KEY)) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const r = await api.get('/auth/me');
+      setUser(r.data.user);
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const setSession = async (token: string) => {
+    localStorage.setItem(TOKEN_KEY, token);
+    await refresh();
+  };
+
+  const value: AuthCtx = {
+    user,
+    loading,
+    async login(email, password) {
+      const r = await api.post('/auth/login', { email, password });
+      await setSession(r.data.token);
+    },
+    async register(data) {
+      const r = await api.post('/auth/register', data);
+      await setSession(r.data.token);
+    },
+    logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      setUser(null);
+      location.href = '/login';
+    },
+    refresh,
+    setSession,
+    hasRole: (...roles) => !!user && roles.includes(user.role),
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export const useAuth = () => useContext(Ctx);
