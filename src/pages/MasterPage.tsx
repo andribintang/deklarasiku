@@ -110,7 +110,23 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
     try {
       const wb = XLSX.read(await file.arrayBuffer());
       const data: any[] = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-      const mapped = data.map((d) => Object.fromEntries(def.fields.map((f) => [f.name, d[f.label] ?? d[f.name]]).filter(([, v]) => v !== undefined)));
+      // Cocokkan judul kolom tanpa peduli huruf besar/kecil & spasi; kolom cabang juga menerima "Cabang", "Kode Cabang", "Nama Cabang"
+      const norm = (x: string) => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
+      const pick = (d: any, names: string[]) => {
+        const keys = Object.keys(d);
+        for (const n of names) {
+          const k = keys.find((k) => norm(k) === norm(n));
+          if (k !== undefined) return d[k];
+        }
+        return undefined;
+      };
+      const mapped = data.map((d) =>
+        Object.fromEntries(
+          def.fields
+            .map((f) => [f.name, pick(d, f.name === 'cabang_id' ? [f.label, f.name, 'Cabang', 'Nama Cabang', 'Kode Cabang', 'cabang_name'] : [f.label, f.name])])
+            .filter(([, v]) => v !== undefined),
+        ),
+      );
       const r = await api.post(`/master/${def.key}`, { rows: mapped });
       toast.success(`${r.data.ids.length} data diimpor`);
       clearLookupCache();
