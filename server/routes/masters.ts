@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ah, branchScope, HttpError, normalizePhone, requireAuth } from '../auth.js';
 import { exec, one, q } from '../db.js';
-import { isBranchRole, LOOKUPS, type LookupKey } from '../../shared/config.js';
+import { isBranchRole, LOOKUPS, MODULES, type LookupKey } from '../../shared/config.js';
 import { MASTERS } from '../../shared/masters.js';
 
 export const router = Router();
@@ -127,5 +127,86 @@ router.delete(
     const def = getMaster(req.params.key, req, 'delete');
     await exec(`DELETE FROM ${def.table} WHERE id = ?`, [req.params.id]);
     res.json({ ok: true });
+  }),
+);
+
+/** Bulk edit & bulk delete: khusus SUPER_ADMIN */
+function bulkGuard(req: any) {
+  if (req.user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Fitur massal hanya untuk Super Admin');
+  const def = MASTERS[req.params.key];
+  if (!def) throw new HttpError(404, 'Master tidak dikenal');
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))] as number[];
+  if (!ids.length) throw new HttpError(400, 'Tidak ada data yang dipilih');
+  if (ids.length > 5000) throw new HttpError(400, 'Maksimal 5000 data sekaligus');
+  return { def, ids };
+}
+
+router.post(
+  '/:key/_bulk-update',
+  ah(async (req, res) => {
+    const { def, ids } = bulkGuard(req);
+    const field = String(req.body?.field || '');
+    if (!def.fields.some((f) => f.name === field)) throw new HttpError(400, 'Field tidak valid');
+    const row = body(def, { [field]: req.body?.value }, req.user);
+    if (def.fields.find((f) => f.name === field)?.required && (row[field] === null || row[field] === undefined))
+      throw new HttpError(400, 'Nilai wajib diisi untuk field ini');
+    const cols = Object.keys(row);
+    let updated = 0;
+    const failed: { id: number; reason: string }[] = [];
+    for (const id of ids) {
+      try {
+        const r = await exec(`UPDATE ${def.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), id]);
+        if (r.affectedRows) updated++;
+      } catch (e: any) {
+        failed.push({ id, reason: e?.code === 'ER_DUP_ENTRY' ? 'Nilai duplikat' : 'Gagal diubah' });
+      }
+    }
+    res.json({ ok: true, updated, failed });
+  }),
+);
+
+/** Kolom tabel lain yang menyimpan id master ini (tanpa FK di DB) */
+function references(table: string): { sql: string; label: string }[] {
+  const refs: { sql: string; label: string }[] = [];
+  for (const m of Object.values(MODULES)) {
+    const groups: [string | undefined, any[]][] = [[m.table, m.headerFields], [m.itemsTable, m.itemFields || []]];
+    for (const [t, fields] of groups) {
+      if (!t) continue;
+      if (table === 'cabang' && t === m.table) refs.push({ sql: `SELECT 1 FROM ${t} WHERE cabang_id = ? LIMIT 1`, label: m.title });
+      for (const f of fields) {
+        const src = f.type === 'lookup' && f.lookup ? LOOKUPS[f.lookup as LookupKey] : null;
+        if (src && src.table === table && src.value === 'id') refs.push({ sql: `SELECT 1 FROM ${t} WHERE \`${f.name}\` = ? LIMIT 1`, label: m.title });
+      }
+    }
+  }
+  if (table === 'cabang') {
+    refs.push({ sql: "SELECT 1 FROM users WHERE cabang_id = ? OR JSON_CONTAINS(COALESCE(cabang_ids, JSON_ARRAY()), CONCAT(?, '')) LIMIT 1", label: 'User' });
+    for (const d of Object.values(MASTERS)) if (d.table !== 'cabang' && d.fields.some((f) => f.name === 'cabang_id')) refs.push({ sql: `SELECT 1 FROM ${d.table} WHERE cabang_id = ? LIMIT 1`, label: d.title });
+  }
+  return refs;
+}
+
+router.post(
+  '/:key/_bulk-delete',
+  ah(async (req, res) => {
+    const { def, ids } = bulkGuard(req);
+    let deleted = 0;
+    const failed: { id: number; reason: string }[] = [];
+    const refs = references(def.table);
+    for (const id of ids) {
+      let usedBy = '';
+      for (const r of refs) {
+        const n = (r.sql.match(/\?/g) || []).length;
+        if (await one(r.sql, Array(n).fill(id))) { usedBy = r.label; break; }
+      }
+      if (usedBy) { failed.push({ id, reason: `Masih dipakai di ${usedBy}` }); continue; }
+      try {
+        const r = await exec(`DELETE FROM ${def.table} WHERE id = ?`, [id]);
+        if (r.affectedRows) deleted++;
+      } catch (e: any) {
+        failed.push({ id, reason: String(e?.code || '').startsWith('ER_ROW_IS_REFERENCED') ? 'Masih dipakai data lain' : 'Gagal dihapus' });
+      }
+    }
+    res.json({ ok: true, deleted, failed });
   }),
 );
