@@ -188,6 +188,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
       { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
       { name: 'grand_total', label: 'Grand Total', type: 'money', computed: true, list: true },
+      { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
     itemTitle: 'Rincian Pengeluaran',
     itemFields: [
@@ -228,6 +229,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
       { name: 'grand_total_beli', label: 'Total Beli', type: 'money', computed: true, list: true },
       { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true, list: true },
+      { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
     itemTitle: 'Rincian Pekerjaan Pihak Ke-3',
     itemFields: [
@@ -286,6 +288,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'supplier', label: 'Nama Supplier', type: 'text', computed: true, list: true },
       { name: 'grand_total_cost', label: 'Total Cost', type: 'money', computed: true, list: true },
       { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true },
+      { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
     itemTitle: 'Daftar Spare Part',
     itemFields: [
@@ -406,6 +409,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'cost_per_unit', label: 'Cost per Unit (Rp/UE)', type: 'money', computed: true },
       { name: 'laba_operasional', label: 'Laba Operasional', type: 'money', computed: true },
       { name: 'catatan_hasil', label: 'Catatan Hasil', type: 'textarea', span: 2 },
+      { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
     itemTitle: 'Rincian Biaya Kegiatan',
     itemFields: [

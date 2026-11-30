@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Plus, RefreshCw, Search } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { formatCurrency, formatDate, periodRange, PERIODS, statusLabel } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
 import { isBranchRole, MODULES, STATUS_LABELS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
-import DocForm, { useCabangList } from '../components/DocForm';
+import { useCabangList } from '../components/DocForm';
 import DocDetail from '../components/DocDetail';
 import { displayValue, useLookup } from '../components/FieldInput';
 import { ActionBadge, Button, PageHeader, StatusBadge, useToast } from '../components/ui';
@@ -79,8 +79,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
     status: 'ALL',
     cabang_id: 'ALL',
   });
-  const [formOpen, setFormOpen] = useState(false);
-  const [editId, setEditId] = useState<number | null>(null);
+  const navigate = useNavigate();
   const detailId = params.get('id') ? Number(params.get('id')) : null;
 
   const load = useCallback(() => {
@@ -167,7 +166,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
           <>
             <Button variant="secondary" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
             <Button variant="secondary" onClick={doExport}><Download className="h-4 w-4" /> Excel Lengkap</Button>
-            <Button onClick={() => { setEditId(null); setFormOpen(true); }}>
+            <Button onClick={() => navigate(`${mod.path}/new`)}>
               <Plus className="h-4 w-4" /> Buat Pengajuan
             </Button>
           </>
@@ -187,22 +186,11 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
         emptyText="Belum ada pengajuan pada periode ini"
         defaultSort={{ key: '__created', dir: 'desc' }}
       />
-      <DocForm
-        mod={mod}
-        open={formOpen}
-        editId={editId}
-        onClose={() => setFormOpen(false)}
-        onSaved={(id) => {
-          setFormOpen(false);
-          load();
-          openDetail(id);
-        }}
-      />
       <DocDetail
         mod={mod}
-        id={formOpen ? null : detailId}
+        id={detailId}
         onClose={() => openDetail(null)}
-        onEdit={(id) => { setEditId(id); setFormOpen(true); }}
+        onEdit={(id) => navigate(`${mod.path}/${id}/edit`)}
         onChanged={load}
       />
     </div>
