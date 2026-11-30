@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Fuse from 'fuse.js';
 import { Paperclip, Search, Upload } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
@@ -48,14 +49,50 @@ function LookupInput({
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => setText(lookupLabel(field.lookup, rows, value)), [value, rows, field.lookup]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [hi, setHi] = useState(-1);
+  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; maxH: number } | null>(null);
   useEffect(() => {
-    const h = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const h = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, []);
+  // Dropdown dirender di <body> (portal) dengan posisi fixed agar tidak terpotong tabel/kartu yang ber-overflow
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = ref.current?.getBoundingClientRect();
+      if (!r) return;
+      const below = window.innerHeight - r.bottom - 8;
+      const above = r.top - 8;
+      const up = below < 200 && above > below;
+      const maxH = Math.max(120, Math.min(256, up ? above : below));
+      const width = Math.max(r.width, 224);
+      const left = Math.min(r.left, window.innerWidth - width - 8);
+      setPos(up ? { left, width, bottom: window.innerHeight - r.top + 4, maxH } : { left, width, top: r.bottom + 4, maxH });
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open]);
 
   const fuse = useMemo(() => new Fuse(rows, { keys: [src.label, ...(src.sub ? [src.sub] : [])], threshold: 0.35 }), [rows, src]);
   const results = text && open ? fuse.search(text).slice(0, 30).map((r) => r.item) : rows.slice(0, 30);
+  const choose = (r: any) => {
+    onChange(r[src.value]);
+    setText(r[src.label]);
+    onPick?.(r);
+    setOpen(false);
+    setHi(-1);
+  };
 
   return (
     <div className="relative" ref={ref}>
@@ -66,9 +103,23 @@ function LookupInput({
         value={text}
         placeholder={field.placeholder || 'Ketik untuk mencari...'}
         onFocus={() => setOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' || e.key === 'Tab') return setOpen(false);
+          if (!results.length) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            setOpen(true);
+            setHi((h) => (e.key === 'ArrowDown' ? Math.min(h + 1, results.length - 1) : Math.max(h - 1, 0)));
+          } else if (e.key === 'Enter' && open && hi >= 0 && results[hi]) {
+            e.preventDefault();
+            e.stopPropagation();
+            choose(results[hi]);
+          }
+        }}
         onChange={(e) => {
           const v = field.uppercase ? e.target.value.toUpperCase() : e.target.value;
           setText(v);
+          setHi(-1);
           setOpen(true);
           if (src.freeText) onChange(v);
         }}
@@ -76,26 +127,27 @@ function LookupInput({
           if (!src.freeText && text !== lookupLabel(field.lookup, rows, value)) setText(lookupLabel(field.lookup, rows, value));
         }}
       />
-      {open && !disabled && results.length > 0 && (
-        <div className="absolute z-30 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900">
-          {results.map((r) => (
+      {open && !disabled && results.length > 0 && pos && createPortal(
+        <div
+          ref={menuRef}
+          style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+          className="z-[70] overflow-y-auto rounded-lg border border-slate-200 bg-white text-sm shadow-xl dark:border-slate-700 dark:bg-slate-900"
+        >
+          {results.map((r, i) => (
             <button
               type="button"
               key={r.id ?? r[src.value]}
-              className="block w-full px-3 py-2 text-left text-sm hover:bg-brand-50 dark:hover:bg-slate-800"
+              className={cn('block w-full px-3 py-2 text-left text-sm', i === hi ? 'bg-brand-50 dark:bg-slate-800' : 'hover:bg-brand-50 dark:hover:bg-slate-800')}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                onChange(r[src.value]);
-                setText(r[src.label]);
-                onPick?.(r);
-                setOpen(false);
-              }}
+              onMouseEnter={() => setHi(i)}
+              onClick={() => choose(r)}
             >
               <div className="font-medium">{r[src.label]}</div>
               {src.sub && r[src.sub] && <div className="text-xs text-slate-500">{r[src.sub]}</div>}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
