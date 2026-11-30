@@ -11,6 +11,7 @@ import { MASTERS } from '../shared/masters';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const ApprovalCenter = lazy(() => import('./pages/ApprovalCenter'));
 const ModulePage = lazy(() => import('./pages/ModulePage'));
+const DocFormPage = lazy(() => import('./pages/DocFormPage'));
 const PrintDoc = lazy(() => import('./pages/PrintDoc'));
 const MasterPage = lazy(() => import('./pages/MasterPage'));
 const Management = lazy(() => import('./pages/Management'));
@@ -62,6 +63,11 @@ export default function App() {
       <ModulePage moduleKey={k} />
     </Guard>
   );
+  const form = (k: keyof typeof MODULES) => (
+    <Guard roles={ROLES.filter((r) => !MODULES[k].deniedRoles?.includes(r))}>
+      <DocFormPage key={k} moduleKey={k} />
+    </Guard>
+  );
   const master = (k: string) => (
     <Guard roles={MASTERS[k].readRoles}>
       <MasterPage masterKey={k} />
@@ -82,6 +88,10 @@ export default function App() {
           <Route path="/external-incentives" element={mod('mediator')} />
           <Route path="/service-activities" element={mod('service_activity')} />
           <Route path="/submit" element={mod('cancel_invoice')} />
+          {(Object.keys(MODULES) as (keyof typeof MODULES)[]).flatMap((k) => [
+            <Route key={`${k}-new`} path={`${MODULES[k].path}/new`} element={form(k)} />,
+            <Route key={`${k}-edit`} path={`${MODULES[k].path}/:id/edit`} element={form(k)} />,
+          ])}
           <Route path="/approvals" element={<Guard roles={APPROVERS}><ApprovalCenter only="cancel_invoice" /></Guard>} />
           <Route path="/print/:module/:id" element={<PrintDoc />} />
           <Route path="/monitor" element={<Monitor />} />
