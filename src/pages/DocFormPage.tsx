@@ -65,8 +65,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [dups, setDups] = useState<any[]>([]);
   const [docNumber, setDocNumber] = useState('');
   const itemFields = mod.itemFields || [];
-  /** Grid baris untuk modul berkolom sedikit; kolom banyak memakai kartu agar tidak perlu geser ke samping */
-  const useTable = layout.itemMode === 'table' && itemFields.length <= 6;
+  const gridFields = itemFields.filter((f) => !layout.hideInGrid?.includes(f.name));
+  /** Desktop: semua modul memakai grid rapat ala Excel; HP: kartu per baris */
+  const useTable = true;
 
   const cabangOptions = useMemo(
     () => (user && isBranchRole(user.role) ? cabangAll.filter((c) => user.cabang_ids.includes(c.id)) : cabangAll),
@@ -418,21 +419,21 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     const v = f.computed ? computed.its[idx]?.[f.name] ?? it[f.name] : it[f.name];
     if (f.computed) {
       return NUMERIC.includes(f.type) ? (
-        <div className={cn('whitespace-nowrap text-right font-semibold tabular-nums', compact ? 'px-1 py-2' : 'input bg-slate-50 dark:bg-slate-800')}>
+        <div className={cn('whitespace-nowrap text-right font-semibold tabular-nums', compact ? 'flex h-8 items-center justify-end rounded-md bg-slate-100 px-2 text-xs dark:bg-slate-800' : 'input bg-slate-50 dark:bg-slate-800')}>
           {f.type === 'money' ? formatCurrency(v) : f.type === 'percent' ? `${formatNumber(v)}%` : formatNumber(v)}
         </div>
       ) : (
-        <div className={cn('truncate', compact ? 'px-1 py-2' : 'input bg-slate-50 dark:bg-slate-800')}>
-          {v ? <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-slate-800">{v}</span> : <span className="text-slate-300">—</span>}
+        <div className={cn('truncate', compact ? 'flex h-8 items-center justify-center rounded-md bg-slate-100 px-2 font-mono text-[11px] text-slate-500 dark:bg-slate-800' : 'input bg-slate-50 dark:bg-slate-800')}>
+          {v ? (compact ? v : <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs dark:bg-slate-800">{v}</span>) : <span className="text-slate-300">—</span>}
         </div>
       );
     }
     const dupErr = f.name === 'no_invoice' && it.no_invoice && dupNos.has(String(it.no_invoice).trim());
     return (
-      <div data-err={err ? '1' : undefined}>
+      <div data-err={err ? '1' : undefined} title={err ? `${f.label} wajib diisi` : dupErr ? 'Invoice sudah pernah diklaim' : undefined}>
         <FieldInput field={f} value={v} invalid={!!err || !!dupErr} onChange={(x) => setI(idx, { [f.name]: x })} onPick={(row) => pickFill(f.fill, row, (p) => setI(idx, p))} />
-        {err && <div className="mt-0.5 text-[11px] text-red-600">Wajib diisi</div>}
-        {dupErr && <div className="mt-0.5 text-[11px] text-red-600">Invoice sudah pernah diklaim</div>}
+        {!compact && err && <div className="mt-0.5 text-[11px] text-red-600">Wajib diisi</div>}
+        {!compact && dupErr && <div className="mt-0.5 text-[11px] text-red-600">Invoice sudah pernah diklaim</div>}
       </div>
     );
   };
@@ -468,7 +469,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       {/* Grid baris (desktop) */}
       {useTable && (
         <div
-          className="hidden overflow-x-auto md:block"
+          className="hidden overflow-x-auto px-4 pt-4 sm:px-5 md:block"
           onKeyDown={(e) => {
             const row = (e.target as HTMLElement).closest('[data-item-row]');
             if (e.key === 'Enter' && row && (e.target as HTMLElement).tagName === 'INPUT' && Number(row.getAttribute('data-item-row')) === items.length - 1) {
@@ -477,60 +478,49 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             }
           }}
         >
-          <table className="w-full border-separate border-spacing-0 text-sm">
+          <table className="xl-grid w-full border-collapse text-xs">
             <thead>
-              <tr className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                <th className="w-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-center dark:border-slate-800 dark:bg-slate-800">#</th>
-                {itemFields.map((f) => (
+              <tr className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                <th className="w-9 border border-slate-200 bg-slate-100 px-1 py-2 text-center dark:border-slate-700 dark:bg-slate-800">#</th>
+                {gridFields.map((f) => (
                   <th
                     key={f.name}
+                    style={{ minWidth: colWidth(f) }}
                     className={cn(
-                      'whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-2.5 dark:border-slate-800 dark:bg-slate-800',
-                      NUMERIC.includes(f.type) ? 'text-right' : 'text-left',
+                      'border border-slate-200 bg-slate-100 px-2 py-2 leading-tight dark:border-slate-700 dark:bg-slate-800',
+                      NUMERIC.includes(f.type) ? 'text-right' : f.computed ? 'text-center' : 'text-left',
                     )}
                   >
                     {f.label}
                     {f.required && !f.computed && <span className="text-red-500"> *</span>}
                   </th>
                 ))}
-                <th className="w-20 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800" />
+                <th className="w-16 border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800" />
               </tr>
             </thead>
             <tbody>
               {items.map((it, idx) => (
-                <tr key={idx} data-item-row={idx} className={cn('align-top transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40', badItemRows.has(idx) && tried && 'bg-red-50/40 dark:bg-red-900/10')}>
-                  <td className="border-b border-slate-100 px-3 py-3 text-center text-xs font-semibold text-slate-400 dark:border-slate-800">{idx + 1}</td>
-                  {itemFields.map((f) => (
-                    <td
-                      key={f.name}
-                      className={cn(
-                        'border-b border-slate-100 px-1.5 py-2 dark:border-slate-800',
-                        f.type === 'lookup' || f.name === mod.itemFields?.[1]?.name || f.name.includes('keterangan') ? 'min-w-56' : f.type === 'date' ? 'min-w-36' : f.type === 'number' ? 'w-24 min-w-20' : 'min-w-32',
-                      )}
-                    >
+                <tr
+                  key={idx}
+                  data-item-row={idx}
+                  className={cn('bg-white transition-colors hover:bg-brand-50/40 dark:bg-slate-900 dark:hover:bg-slate-800/60', badItemRows.has(idx) && tried && '!bg-red-50/70 dark:!bg-red-900/10', it.is_approved === 0 && 'opacity-60')}
+                >
+                  <td className="border border-slate-200 px-1 text-center text-[11px] font-semibold text-slate-400 dark:border-slate-700">{idx + 1}</td>
+                  {gridFields.map((f) => (
+                    <td key={f.name} className="border border-slate-200 p-0.5 dark:border-slate-700">
                       {itemCell(f, it, idx, true)}
                     </td>
                   ))}
-                  <td className="border-b border-slate-100 px-2 py-2.5 dark:border-slate-800">{rowActions(idx)}</td>
+                  <td className="border border-slate-200 px-1 dark:border-slate-700">{rowActions(idx)}</td>
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={itemFields.length + 2} className="bg-slate-50 px-4 py-3 dark:bg-slate-800/60">
-                  <div className="flex items-center justify-end gap-3">
-                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{totalField?.label || 'Total'}</span>
-                    <span className="text-lg font-bold tabular-nums">{formatCurrency(total)}</span>
-                  </div>
-                </td>
-              </tr>
-            </tfoot>
           </table>
         </div>
       )}
 
       {/* Kartu per baris (HP selalu; desktop untuk modul berkolom banyak) */}
-      <div className={cn('space-y-3 p-4 sm:p-5', useTable && 'md:hidden')}>
+      <div className="space-y-3 p-4 sm:p-5 md:hidden">
         {items.map((it, idx) => {
           const titleVal = layout.itemTitleField ? computed.its[idx]?.[layout.itemTitleField] ?? it[layout.itemTitleField] : '';
           const sub = layout.itemTotalField ? computed.its[idx]?.[layout.itemTotalField] : undefined;
@@ -567,15 +557,24 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         })}
       </div>
 
-      <div className="px-4 pb-4 sm:px-5 sm:pb-5">
+      <div className="mx-4 mt-2 hidden items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 sm:mx-5 md:flex dark:border-slate-700 dark:bg-slate-900">
+        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{totalField?.label || 'Total'}</span>
+        <span className="text-base font-bold tabular-nums">{formatCurrency(total)}</span>
+        {(layout.summary || []).map((l) => (
+          <span key={l.label} className="border-l border-slate-200 pl-3 text-xs text-slate-500 dark:border-slate-700">
+            {l.label} <b className={cn('tabular-nums text-slate-800 dark:text-slate-100', l.get(computed.h) < 0 && 'text-red-600')}>{l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))}</b>
+          </span>
+        ))}
+      </div>
+      <div className="px-4 pb-4 sm:px-5 sm:pb-5 md:pt-3">
         <button
           type="button"
           onClick={() => addItem()}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-200 py-3 text-sm font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50/40 hover:text-brand-700 dark:border-slate-700 dark:hover:bg-slate-800"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-white/60 py-2.5 text-sm font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50/40 hover:text-brand-700 dark:border-slate-700 dark:hover:bg-slate-800"
         >
           <Plus className="h-4 w-4" /> Tambah baris
         </button>
-        {useTable && <p className="mt-2 hidden text-center text-[11px] text-slate-400 md:block">Tips: tekan Enter di baris terakhir untuk menambah baris baru • Ctrl+S simpan draft</p>}
+        {<p className="mt-2 hidden text-center text-[11px] text-slate-400 md:block">Tips: tekan Enter di baris terakhir untuk menambah baris baru • Ctrl+S simpan draft</p>}
       </div>
     </div>
   );
@@ -672,7 +671,13 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               {dirty && savedAt ? <span>Tersimpan sementara {savedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span> : <span className="hidden sm:inline">Belum ada perubahan</span>}
             </div>
           </div>
-          <div className="hidden items-center gap-2 lg:flex">{actionButtons()}</div>
+          <div className="hidden items-center gap-2 lg:flex">
+            <div className="mr-2 text-right">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{totalField?.label || 'Total'}</div>
+              <div className="text-base font-bold tabular-nums">{formatCurrency(total)}</div>
+            </div>
+            {actionButtons()}
+          </div>
         </div>
       </div>
 
@@ -697,15 +702,77 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        {/* Kolom form */}
-        <div className="min-w-0 space-y-5">
+      {/* Ringkasan di atas form */}
+      <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)]">
+        <div className="rounded-2xl bg-gradient-to-br from-brand-700 to-brand-800 p-4 text-white shadow-lg">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-white/70">{totalField?.label || 'Total'}</div>
+              <div className="truncate text-2xl font-bold tabular-nums">{formatCurrency(total)}</div>
+            </div>
+            <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold">{cabang?.code || 'Cabang -'}</span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {mod.itemFields && <MiniStat label="Baris" value={String(items.length)} />}
+            {(layout.summary || []).map((l) => (
+              <MiniStat key={l.label} label={l.label} value={l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))} negative={l.get(computed.h) < 0} />
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-semibold">Kelengkapan</span>
+            <span className={cn('text-xs font-bold', pct === 100 ? 'text-emerald-600' : 'text-slate-500')}>{pct}%</span>
+          </div>
+          <div className="mb-3 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
+            <div className={cn('h-1.5 rounded-full transition-all', pct === 100 ? 'bg-emerald-500' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {layout.sections.map((s, i) => {
+              const st = states[i];
+              const ok = st.bad === 0;
+              return (
+                <span
+                  key={s.key}
+                  title={st.req > 0 && !ok ? `${st.bad} isian kurang` : undefined}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                    st.req === 0 ? 'bg-slate-100 text-slate-500 dark:bg-slate-800' : ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+                  )}
+                >
+                  {st.req === 0 ? <Circle className="h-3 w-3" /> : ok ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+                  {s.title}
+                  {st.req > 0 && !ok && <b>({st.bad})</b>}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:col-span-2 xl:col-span-1 dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-3 text-sm font-semibold">Alur Persetujuan</div>
+          <ol className="flex flex-wrap items-center gap-y-2 text-xs">
+            {[{ label: 'Anda', sub: 'mengajukan', active: true }, ...steps.map((st) => ({ label: st.label, sub: st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '', active: false })), { label: 'Selesai', sub: '', active: false }].map((x, i, arr) => (
+              <li key={i} className="flex items-center">
+                <span className={cn('inline-flex flex-col rounded-lg border px-2.5 py-1 leading-tight', x.active ? 'border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-200' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300')}>
+                  <span className="font-semibold">{x.label}</span>
+                  {x.sub && <span className="text-[10px] opacity-70">{x.sub}</span>}
+                </span>
+                {i < arr.length - 1 && <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-slate-300" />}
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      <div className="space-y-5">
           {layout.sections.map((s, i) => {
             const st = states[i];
             const done = st.req > 0 && st.bad === 0;
             return (
               <section key={s.key} className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-4 sm:px-5 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 dark:border-slate-800">
                   <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold', done ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200')}>
                     {done ? <CheckCircle2 className="h-4 w-4" /> : i + 1}
                   </div>
@@ -728,9 +795,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   )}
                 </div>
                 {s.items ? (
-                  itemsBlock
+                  <div className="rounded-b-2xl bg-slate-100 dark:bg-slate-950/60">{itemsBlock}</div>
                 ) : (
-                  <div className="p-4 sm:p-5">
+                  <div className="rounded-b-2xl bg-slate-100 p-4 sm:p-5 dark:bg-slate-950/60">
                     {s.mediatorCard && mediatorCard}
                     {s.mediatorCard && String(header.payment_method || '').toUpperCase() === 'CASH' && (
                       <div className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">Pembayaran CASH: data rekening tidak diperlukan, isi alasan pembayaran tunai.</div>
@@ -742,56 +809,6 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               </section>
             );
           })}
-        </div>
-
-        {/* Panel ringkasan */}
-        <aside className="space-y-4 self-start xl:sticky xl:top-24">
-          <div className="rounded-2xl bg-gradient-to-br from-brand-700 to-brand-800 p-5 text-white shadow-lg">
-            <div className="text-xs font-medium uppercase tracking-wide text-white/70">{totalField?.label || 'Total'}</div>
-            <div className="mt-1 text-3xl font-bold tabular-nums">{formatCurrency(total)}</div>
-            <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-              {mod.itemFields && <MiniStat label="Jumlah baris" value={String(items.length)} />}
-              <MiniStat label="Cabang" value={cabang?.code || '-'} />
-              {(layout.summary || []).map((l) => (
-                <MiniStat key={l.label} label={l.label} value={l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))} negative={l.get(computed.h) < 0} />
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-sm font-semibold">Kelengkapan</span>
-              <span className={cn('text-xs font-bold', pct === 100 ? 'text-emerald-600' : 'text-slate-500')}>{pct}%</span>
-            </div>
-            <div className="mb-4 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
-              <div className={cn('h-1.5 rounded-full transition-all', pct === 100 ? 'bg-emerald-500' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
-            </div>
-            <ul className="space-y-2 text-sm">
-              {layout.sections.map((s, i) => {
-                const st = states[i];
-                const ok = st.bad === 0;
-                return (
-                  <li key={s.key} className={cn('flex items-center gap-2', st.req === 0 ? 'text-slate-400' : ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600')}>
-                    {st.req === 0 ? <Circle className="h-4 w-4" /> : ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
-                    <span className="flex-1 truncate">{s.title}</span>
-                    {st.req > 0 && !ok && <span className="text-xs">{st.bad} kurang</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-3 text-sm font-semibold">Alur Persetujuan</div>
-            <ol className="relative ml-1.5 space-y-3 border-l-2 border-slate-200 text-sm dark:border-slate-700">
-              <FlowItem active label="Anda" sub="mengajukan" />
-              {steps.map((st) => (
-                <FlowItem key={st.status} label={st.label} sub={st.itemVerification ? 'verifikasi per item' : st.parallel ? 'paralel' : undefined} />
-              ))}
-              <FlowItem label="Selesai" />
-            </ol>
-          </div>
-        </aside>
       </div>
 
       {/* Bar aksi (HP & tablet) */}
@@ -807,6 +824,17 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
 }
 
 // ---------- komponen kecil ----------
+/** Lebar minimum kolom grid rincian item (px) */
+function colWidth(f: Field) {
+  if (f.computed) return NUMERIC.includes(f.type) ? 115 : 90;
+  if (f.type === 'date') return 128;
+  if (f.type === 'lookup') return 170;
+  if (f.type === 'money') return 120;
+  if (f.type === 'percent') return 72;
+  if (f.type === 'number') return 64;
+  if (/keterangan|item|description|pekerjaan|catatan/.test(f.name)) return 190;
+  return 110;
+}
 function FieldShell({
   label,
   required,
@@ -854,20 +882,10 @@ function IconBtn({ children, title, onClick, danger, disabled }: { children: Rea
 
 function MiniStat({ label, value, negative }: { label: string; value: string; negative?: boolean }) {
   return (
-    <div className="rounded-lg bg-white/10 p-2">
-      <div className="text-white/70">{label}</div>
-      <div className={cn('truncate text-sm font-semibold tabular-nums', negative && 'text-amber-200')}>{value}</div>
+    <div className="rounded-lg bg-white/10 px-2.5 py-1.5">
+      <span className="text-white/70">{label} </span>
+      <b className={cn('tabular-nums', negative && 'text-amber-200')}>{value}</b>
     </div>
-  );
-}
-
-function FlowItem({ label, sub, active }: { label: string; sub?: string; active?: boolean }) {
-  return (
-    <li className="pl-4">
-      <span className={cn('absolute -left-[7px] mt-1 h-3 w-3 rounded-full border-2 border-white dark:border-slate-900', active ? 'bg-brand-600' : 'bg-slate-300 dark:bg-slate-600')} />
-      <span className={active ? 'font-semibold' : ''}>{label}</span>
-      {sub && <span className="text-slate-500"> • {sub}</span>}
-    </li>
   );
 }
 
