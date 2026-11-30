@@ -28,6 +28,8 @@ export interface FormLayout {
   sections: FormSection[];
   /** table = grid baris (desktop); cards = kartu per baris (kolom banyak) */
   itemMode: 'table' | 'cards';
+  /** Kolom item yang tidak ditampilkan di grid desktop (tetap tersimpan) */
+  hideInGrid?: string[];
   /** Field item yang menjadi judul kartu / ringkasan baris */
   itemTitleField?: string;
   /** Field subtotal baris yang ditampilkan menonjol */
@@ -57,10 +59,11 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   third_party: {
     sections: [
       { key: 'info', title: 'Informasi Pengajuan', desc: 'Cabang, tanggal, dan keterangan deklarasi', fields: ['__cabang', 'tanggal_deklarasi', 'keterangan'] },
-      { key: 'items', title: 'Rincian Pekerjaan Pihak Ke-3', desc: 'Satu kartu untuk setiap pekerjaan vendor', items: true },
+      { key: 'items', title: 'Rincian Pekerjaan Pihak Ke-3', desc: 'Satu baris untuk setiap pekerjaan vendor', items: true },
       { key: 'att', title: 'Lampiran Bukti', desc: 'Nota vendor atau PDF, maksimal 5 MB', fields: ['lampiran_url'] },
     ],
     itemMode: 'cards',
+    hideInGrid: ['nama_vendor'],
     itemTitleField: 'item_pekerjaan',
     itemTotalField: 'subtotal_beli',
     summary: [

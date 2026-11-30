@@ -28,6 +28,8 @@ body { @apply bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 
 .tbl tbody tr:nth-child(even) { @apply bg-slate-50/50 dark:bg-slate-800/20; }
 .tbl tbody tr { @apply transition-colors; }
 .tbl tbody tr:hover { @apply bg-brand-50/60 dark:bg-slate-800/60; }
+.xl-grid .input { @apply h-8 rounded-md border-slate-200 px-2 py-1 text-xs font-medium shadow-none dark:border-slate-700; }
+.xl-grid .input:focus { @apply ring-1; }
 .tbl tfoot td { @apply border-t-2 border-b-0 border-slate-200 bg-slate-50 font-semibold dark:border-slate-700 dark:bg-slate-800; }
 }
 
