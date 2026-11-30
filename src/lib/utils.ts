@@ -23,11 +23,14 @@ export function formatDate(d?: string | null, withTime = false) {
 
 export const statusLabel = (s: string) => STATUS_LABELS[s] || s;
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Tanggal lokal YYYY-MM-DD (bukan UTC: toISOString di WIB menggeser tanggal mundur 1 hari sebelum jam 07:00) */
+export const localISO = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export const today = () => localISO(new Date());
 
 export function periodRange(p: string): { from?: string; to?: string } {
   const now = new Date();
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const iso = localISO;
   if (p === 'THIS_MONTH') return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)) };
   if (p === 'LAST_MONTH') return { from: iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: iso(new Date(now.getFullYear(), now.getMonth(), 0)) };
   if (p === 'THIS_YEAR') return { from: `${now.getFullYear()}-01-01`, to: `${now.getFullYear()}-12-31` };
