@@ -1,0 +1,270 @@
+// Notifikasi WhatsApp via Fonnte: template, routing penerima, dan antrean dengan jeda kirim.
+import { exec, getSetting, one, parseJson, q } from './db.js';
+import { env } from './env.js';
+import { normalizePhone } from './auth.js';
+import { HO_ROLES, isBranchRole, type Role, type TriggerEvent } from '../shared/config.js';
+
+export interface WASettings {
+  token: string;
+  isEnabled: boolean;
+  superPhoneNumber: string;
+  sendDelaySeconds: number;
+}
+export const WA_DEFAULT: WASettings = { token: '', isEnabled: false, superPhoneNumber: '', sendDelaySeconds: 5 };
+
+export async function getWASettings(): Promise<WASettings> {
+  const s = await getSetting<WASettings>('whatsapp', WA_DEFAULT);
+  if (!s.token && env.FONNTE_TOKEN) s.token = env.FONNTE_TOKEN;
+  return s;
+}
+
+interface Tpl {
+  trigger: TriggerEvent;
+  name: string;
+  category: string;
+  allowedRoles: Role[];
+  content: string;
+}
+
+const FOOT = '\n\nBuka aplikasi: {link}\n_Pesan otomatis System Approval Bintang Motor_';
+const sub = (modul: string, trigger: TriggerEvent, category: string): Tpl => ({
+  trigger,
+  name: `${modul} - Pengajuan Baru`,
+  category,
+  allowedRoles: ['KABENG'],
+  content: `*PENGAJUAN ${modul.toUpperCase()} BARU*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nDiajukan oleh: {nama_admin}\nTanggal: {tanggal}\nTotal: {total}\n\nMohon segera diperiksa dan disetujui.${FOOT}`,
+});
+const kab = (modul: string, trigger: TriggerEvent, category: string, roles: Role[]): Tpl => ({
+  trigger,
+  name: `${modul} - Disetujui Kabeng`,
+  category,
+  allowedRoles: roles,
+  content: `*${modul.toUpperCase()} DISETUJUI KABENG*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nTotal: {total}\nDisetujui: {approver}\nStatus sekarang: {status}\n\nMenunggu persetujuan Anda.${FOOT}`,
+});
+const fin = (modul: string, trigger: TriggerEvent, category: string): Tpl => ({
+  trigger,
+  name: `${modul} - Selesai`,
+  category,
+  allowedRoles: ['ADMIN_CABANG', 'KABENG'],
+  content: `*${modul.toUpperCase()} SELESAI DISETUJUI* ✅\n\nNo: {no_pengajuan}\nCabang: {cabang}\nTotal: {total}\nApprover terakhir: {approver}\n\nDokumen siap dicetak.${FOOT}`,
+});
+
+export const FALLBACK_TEMPLATES: Tpl[] = [
+  {
+    trigger: 'ADMIN_REQUEST',
+    name: 'Cancel Invoice - Pengajuan Baru',
+    category: 'Cancel Invoice',
+    allowedRoles: ['KABENG'],
+    content: `*PENGAJUAN CANCEL INVOICE*\n\nNo Invoice: {no_invoice}\nCabang: {cabang}\nKonsumen: {nama_konsumen} ({no_polisi})\nNominal: {total}\nAlasan: {alasan_cancel}\nDiajukan oleh: {nama_admin}${FOOT}`,
+  },
+  {
+    trigger: 'KABENG_APPROVE',
+    name: 'Cancel Invoice - Disetujui Kabeng',
+    category: 'Cancel Invoice',
+    allowedRoles: ['ADH', 'HO_ADMIN', 'KOORDINATOR_HO'],
+    content: `*CANCEL INVOICE DISETUJUI KABENG*\n\nNo Invoice: {no_invoice}\nCabang: {cabang}\nNominal: {total}\nStatus: {status}${FOOT}`,
+  },
+  {
+    trigger: 'ADH_APPROVE',
+    name: 'Cancel Invoice - Disetujui ADH',
+    category: 'Cancel Invoice',
+    allowedRoles: ['HO_ADMIN', 'KOORDINATOR_HO'],
+    content: `*CANCEL INVOICE DISETUJUI ADH*\n\nNo Invoice: {no_invoice}\nCabang: {cabang}\nNominal: {total}\nMenunggu keputusan HO.${FOOT}`,
+  },
+  {
+    trigger: 'HO_DECISION',
+    name: 'Cancel Invoice - Keputusan HO',
+    category: 'Cancel Invoice',
+    allowedRoles: ['ADMIN_CABANG', 'KABENG'],
+    content: `*CANCEL INVOICE DISETUJUI HO* ✅\n\nNo Invoice: {no_invoice}\nCabang: {cabang}\nKonsumen: {nama_konsumen}\n\nMohon segera input *Nomor Invoice Pengganti* di aplikasi.${FOOT}`,
+  },
+  sub('Deklarasi Bengkel', 'EXPENSE_SUBMIT', 'Deklarasi Bengkel'),
+  kab('Deklarasi Bengkel', 'EXPENSE_KABENG_APPROVE', 'Deklarasi Bengkel', ['ADH', 'SERVICE_MANAGER']),
+  fin('Deklarasi Bengkel', 'EXPENSE_FINISH', 'Deklarasi Bengkel'),
+  sub('Jasa Pihak Ke-3', 'THIRD_PARTY_SUBMIT', 'Jasa Pihak Ke-3'),
+  kab('Jasa Pihak Ke-3', 'THIRD_PARTY_KABENG_APPROVE', 'Jasa Pihak Ke-3', ['ADH', 'SERVICE_MANAGER']),
+  fin('Jasa Pihak Ke-3', 'THIRD_PARTY_FINISH', 'Jasa Pihak Ke-3'),
+  sub('Fee Mediator', 'MEDIATOR_SUBMIT', 'Fee Mediator'),
+  kab('Fee Mediator', 'MEDIATOR_KABENG_APPROVE', 'Fee Mediator', ['ADH', 'SERVICE_MANAGER']),
+  fin('Fee Mediator', 'MEDIATOR_FINISH', 'Fee Mediator'),
+  sub('Pembelian Spare Part', 'SPAREPART_SUBMIT', 'Spare Part'),
+  kab('Pembelian Spare Part', 'SPAREPART_KABENG_APPROVE', 'Spare Part', ['ADH', 'KOORDINATOR_HO', 'SERVICE_MANAGER']),
+  fin('Pembelian Spare Part', 'SPAREPART_FINISH', 'Spare Part'),
+  sub('Kegiatan Servis', 'SERVICE_ACTIVITY_SUBMIT', 'Kegiatan Servis'),
+  kab('Kegiatan Servis', 'SERVICE_ACTIVITY_KABENG_APPROVE', 'Kegiatan Servis', ['ADH', 'SERVICE_MANAGER']),
+  {
+    trigger: 'SERVICE_ACTIVITY_HO_APPROVE',
+    name: 'Kegiatan Servis - Disetujui Service Manager',
+    category: 'Kegiatan Servis',
+    allowedRoles: ['FINANCE_MANAGER'],
+    content: `*KEGIATAN SERVIS DISETUJUI SERVICE MANAGER*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nTotal Biaya: {total}\nMenunggu otorisasi Finance.${FOOT}`,
+  },
+  fin('Kegiatan Servis', 'SERVICE_ACTIVITY_FINISH', 'Kegiatan Servis'),
+  {
+    trigger: 'REQUEST_REVISION',
+    name: 'Umum - Permintaan Revisi',
+    category: 'Umum',
+    allowedRoles: ['ADMIN_CABANG'],
+    content: `*PERMINTAAN REVISI* ✏️\n\nModul: {modul}\nNo: {no_pengajuan}\nCabang: {cabang}\nDiminta oleh: {approver}\nCatatan: {notes}\n\nSilakan perbaiki dan ajukan ulang.${FOOT}`,
+  },
+  {
+    trigger: 'REQUEST_REJECT',
+    name: 'Umum - Pengajuan Ditolak',
+    category: 'Umum',
+    allowedRoles: ['ADMIN_CABANG', 'KABENG'],
+    content: `*PENGAJUAN DITOLAK* ❌\n\nModul: {modul}\nNo: {no_pengajuan}\nCabang: {cabang}\nDitolak oleh: {approver}\nAlasan: {notes}${FOOT}`,
+  },
+];
+
+export async function getTemplate(trigger: string): Promise<Tpl | undefined> {
+  const row = await one('SELECT * FROM template_wa WHERE trigger_event = ?', [trigger]);
+  if (row) {
+    return {
+      trigger: row.trigger_event,
+      name: row.name,
+      category: row.category,
+      allowedRoles: parseJson<Role[]>(row.allowed_roles, []),
+      content: row.content,
+    };
+  }
+  return FALLBACK_TEMPLATES.find((t) => t.trigger === trigger);
+}
+
+const ALIASES: Record<string, string[]> = {
+  cabang: ['branch', 'nama_cabang'],
+  no_pengajuan: ['no_deklarasi', 'nomor_deklarasi', 'nomor'],
+  notes: ['alasan', 'catatan'],
+};
+
+export function renderTemplate(content: string, data: Record<string, any>): string {
+  const lower: Record<string, any> = {};
+  for (const [k, v] of Object.entries(data)) lower[k.toLowerCase()] = v;
+  for (const [main, alias] of Object.entries(ALIASES)) {
+    for (const a of alias) {
+      if (lower[a] === undefined && lower[main] !== undefined) lower[a] = lower[main];
+      if (lower[main] === undefined && lower[a] !== undefined) lower[main] = lower[a];
+    }
+  }
+  return content.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, key) => {
+    const v = lower[String(key).toLowerCase()];
+    return v === undefined || v === null || v === '' ? '-' : String(v);
+  });
+}
+
+/** Cari penerima sesuai aturan routing blueprint. */
+export async function resolveRecipients(roles: Role[], cabangId: number | null, submittedBy?: number | null) {
+  if (!roles.length) return [] as { id: number; phone: string }[];
+  const users = await q<any>(
+    `SELECT id, role, cabang_id, cabang_ids, phone_number FROM users WHERE is_active = 1 AND role IN (${roles.map(() => '?').join(',')})`,
+    roles,
+  );
+  const out: { id: number; phone: string }[] = [];
+  for (const u of users) {
+    const role = u.role as Role;
+    if (role === 'ADMIN_CABANG' && submittedBy) {
+      if (u.id !== submittedBy) continue;
+    } else if (isBranchRole(role)) {
+      const ids = parseJson<number[]>(u.cabang_ids, []).map(Number);
+      if (u.cabang_id) ids.push(Number(u.cabang_id));
+      if (!cabangId || !ids.includes(Number(cabangId))) continue;
+    } else if (!HO_ROLES.includes(role)) continue;
+    out.push({ id: u.id, phone: normalizePhone(u.phone_number) });
+  }
+  return out;
+}
+
+export async function enqueueWA(to: string, message: string, trigger?: string) {
+  const num = normalizePhone(to);
+  if (num.length < 10) return false;
+  await exec('INSERT INTO wa_queue (to_number, message, trigger_event) VALUES (?, ?, ?)', [num, message, trigger || null]);
+  return true;
+}
+
+/** Kirim notifikasi berdasarkan trigger: WA + notifikasi in-app. Tidak pernah melempar error. */
+export async function sendTrigger(
+  trigger: string,
+  data: Record<string, any>,
+  opts: { cabangId: number | null; submittedBy?: number | null; link?: string; title?: string },
+) {
+  try {
+    const tpl = await getTemplate(trigger);
+    if (!tpl) return;
+    const recipients = await resolveRecipients(tpl.allowedRoles, opts.cabangId, opts.submittedBy);
+    const message = renderTemplate(tpl.content, { link: `${env.APP_URL}${opts.link || ''}`, ...data });
+    const settings = await getWASettings();
+    const phones = new Set<string>();
+    for (const r of recipients) {
+      await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [
+        r.id,
+        opts.title || tpl.name,
+        message.split('\n').slice(0, 6).join('\n'),
+        opts.link || null,
+      ]);
+      if (r.phone) phones.add(r.phone);
+    }
+    if (settings.isEnabled) for (const p of phones) await enqueueWA(p, message, trigger);
+  } catch (e) {
+    console.error('[WA] gagal memproses trigger', trigger, e);
+  }
+}
+
+export async function fonnteSend(token: string, target: string, message: string) {
+  const body = new URLSearchParams({ target, message, countryCode: '62' });
+  const res = await fetch('https://api.fonnte.com/send', {
+    method: 'POST',
+    headers: { Authorization: token },
+    body,
+  });
+  const text = await res.text();
+  let json: any = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* ignore */
+  }
+  return { ok: res.ok && json.status !== false, text };
+}
+
+export async function fonnteDevices(token: string) {
+  const res = await fetch('https://api.fonnte.com/get-devices', { method: 'POST', headers: { Authorization: token } });
+  return res.json();
+}
+
+let running = false;
+/** Worker antrean: kirim satu pesan, lalu tunggu `sendDelaySeconds`. */
+export function startWAWorker() {
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    let delay = 3000;
+    try {
+      const s = await getWASettings();
+      if (s.isEnabled && s.token) {
+        const job = await one<any>(
+          "SELECT * FROM wa_queue WHERE status = 'PENDING' AND attempts < 3 ORDER BY id LIMIT 1",
+        );
+        if (job) {
+          try {
+            const r = await fonnteSend(s.token, job.to_number, job.message);
+            await exec(
+              'UPDATE wa_queue SET status = ?, attempts = attempts + 1, response = ?, sent_at = NOW() WHERE id = ?',
+              [r.ok ? 'SENT' : job.attempts + 1 >= 3 ? 'FAILED' : 'PENDING', r.text.slice(0, 1000), job.id],
+            );
+          } catch (e: any) {
+            await exec('UPDATE wa_queue SET attempts = attempts + 1, response = ?, status = IF(attempts + 1 >= 3, "FAILED", "PENDING") WHERE id = ?', [
+              String(e?.message || e).slice(0, 1000),
+              job.id,
+            ]);
+          }
+          delay = Math.max(1, Number(s.sendDelaySeconds) || 5) * 1000;
+        }
+      }
+    } catch (e) {
+      console.error('[WA] worker error', e);
+    } finally {
+      running = false;
+      setTimeout(tick, delay);
+    }
+  };
+  setTimeout(tick, 3000);
+}

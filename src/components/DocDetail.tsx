@@ -1,0 +1,286 @@
+import { useEffect, useState } from 'react';
+import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
+import { api, errMsg } from '../lib/api';
+import { cn, formatCurrency, formatDate } from '../lib/utils';
+import { ROLE_LABELS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { displayValue, useLookup } from './FieldInput';
+import { Button, confetti, Modal, Spinner, StatusBadge, useToast } from './ui';
+import { refreshBadges } from './Shell';
+
+const ACTION_LABEL: Record<string, string> = {
+  CREATE: 'Membuat draft',
+  SUBMIT: 'Mengajukan',
+  APPROVE: 'Menyetujui',
+  REJECT: 'Menolak',
+  REVISION: 'Meminta revisi',
+  ROLLBACK: 'Rollback status',
+  DELETE: 'Menghapus',
+  REPLACEMENT: 'Input invoice pengganti',
+};
+
+function LookupCell({ f, v }: { f: any; v: any }) {
+  const rows = useLookup(f.type === 'lookup' ? f.lookup : undefined);
+  return <>{displayValue(f, v, rows)}</>;
+}
+
+export default function DocDetail({
+  mod,
+  id,
+  onClose,
+  onEdit,
+  onChanged,
+}: {
+  mod: ModuleDef;
+  id: number | null;
+  onClose: () => void;
+  onEdit: (id: number) => void;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const [data, setData] = useState<any>(null);
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState('');
+  const [itemOk, setItemOk] = useState<Record<string, boolean>>({});
+  const [replacement, setReplacement] = useState('');
+  const [waOpen, setWaOpen] = useState(false);
+  const [wa, setWa] = useState({ to: '', message: '' });
+
+  const load = () => {
+    if (!id) return;
+    setData(null);
+    api
+      .get(`/tx/${mod.key}/${id}`)
+      .then((r) => {
+        setData(r.data);
+        setItemOk(Object.fromEntries(r.data.items.map((it: any) => [it.id, !!it.is_approved])));
+        setNotes('');
+      })
+      .catch((e) => {
+        toast.error(errMsg(e));
+        onClose();
+      });
+  };
+  useEffect(load, [id, mod.key]);
+
+  const act = async (action: string, body: any = {}) => {
+    if ((action === 'reject' || action === 'revision') && !notes.trim()) {
+      toast.error(action === 'reject' ? 'Isi alasan penolakan di kolom catatan' : 'Isi catatan revisi');
+      return;
+    }
+    if (action === 'delete' && !confirm('Hapus dokumen ini?')) return;
+    if (action === 'rollback' && !confirm('Kembalikan status dokumen ke tahap sebelumnya?')) return;
+    setBusy(action);
+    try {
+      if (action === 'delete') await api.delete(`/tx/${mod.key}/${id}`);
+      else {
+        const r = await api.post(`/tx/${mod.key}/${id}/${action}`, { notes, ...body });
+        if (action === 'approve') {
+          confetti();
+          if (r.data.waiting?.length) toast.success(`Disetujui. Menunggu: ${r.data.waiting.join(', ')}`);
+          else toast.success('Dokumen disetujui');
+        } else toast.success('Berhasil');
+      }
+      refreshBadges();
+      onChanged();
+      if (action === 'delete') onClose();
+      else load();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!id) return null;
+  const doc = data?.doc;
+  const p = data?.permissions || {};
+  const approvedLog = (status: string) => data?.logs.filter((l: any) => l.action === 'APPROVE' && l.status_from === status);
+  const curIdx = data ? data.steps.findIndex((s: any) => s.status === doc.status) : -1;
+
+  return (
+    <Modal open={!!id} onClose={onClose} size="xl" title={doc ? `${mod.shortTitle} • ${doc[mod.numberField]}` : 'Memuat...'}>
+      {!data ? (
+        <Spinner />
+      ) : (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={doc.status} />
+            <span className="text-sm text-slate-500">
+              {doc.cabang_name} • oleh {doc.nama_admin} • {formatDate(doc.created_at, true)}
+            </span>
+            {doc.print_status === 'PRINTED' && <span className="text-xs text-slate-400">Dicetak {doc.printed_by} {formatDate(doc.printed_at, true)}</span>}
+          </div>
+          {doc.rejection_reason && doc.status === 'REJECTED' && (
+            <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700"><b>Alasan ditolak:</b> {doc.rejection_reason}</div>
+          )}
+          {doc.revision_notes && doc.status === 'DRAFT' && (
+            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800"><b>Catatan revisi:</b> {doc.revision_notes}</div>
+          )}
+
+          {/* Timeline approval */}
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
+            <span className="flex items-center gap-1 font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Pengajuan</span>
+            {data.steps.map((s: any, i: number) => {
+              const done = doc.status === 'FINISH' || (curIdx > -1 && i < curIdx);
+              const active = i === curIdx;
+              const log = approvedLog(s.status)?.at(-1);
+              return (
+                <span key={s.status} className="flex items-center gap-1">
+                  <span className="text-slate-300">→</span>
+                  <span className={cn('flex items-center gap-1', done ? 'font-semibold text-emerald-700' : active ? 'font-semibold text-amber-600' : 'text-slate-400')}>
+                    {done ? <CheckCircle2 className="h-4 w-4" /> : active ? <Clock className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
+                    {s.label}
+                    {s.parallel && active && doc.parallel_approvals?.length > 0 && <span>({doc.parallel_approvals.join(', ')} ✓)</span>}
+                    {done && log && <span className="font-normal text-slate-500">({log.user_name})</span>}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
+            {mod.headerFields.map((f) => (
+              <div key={f.name} className={f.span === 2 ? 'col-span-2' : ''}>
+                <div className="label">{f.label}</div>
+                <div className="whitespace-pre-wrap text-sm font-medium">
+                  {f.type === 'file' ? (
+                    doc[f.name] ? <a href={doc[f.name]} target="_blank" rel="noreferrer" className="text-brand-700 underline">Lihat file</a> : '-'
+                  ) : (
+                    <LookupCell f={f} v={doc[f.name]} />
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {mod.itemFields && (
+            <div>
+              <h4 className="mb-2 font-semibold">
+                {mod.itemTitle}
+                {p.itemVerification && <span className="ml-2 text-xs font-normal text-amber-600">Centang item yang disetujui (verifikasi per baris)</span>}
+              </h4>
+              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      <th>{p.itemVerification ? 'Setuju' : '#'}</th>
+                      {mod.itemFields.filter((f) => f.name !== 'kategori_id' || true).map((f) => <th key={f.name}>{f.label}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((it: any, idx: number) => (
+                      <tr key={it.id} className={cn(!it.is_approved && !p.itemVerification && 'line-through opacity-50')}>
+                        <td>
+                          {p.itemVerification ? (
+                            <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={!!itemOk[it.id]} onChange={(e) => setItemOk({ ...itemOk, [it.id]: e.target.checked })} />
+                          ) : (
+                            idx + 1
+                          )}
+                        </td>
+                        {mod.itemFields!.map((f) => (
+                          <td key={f.name} className={['money', 'number', 'percent'].includes(f.type) ? 'whitespace-nowrap text-right' : ''}>
+                            <LookupCell f={f} v={it[f.name]} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-2 text-right text-sm">
+                Total disetujui: <b className="text-base">{formatCurrency(doc[mod.totalField])}</b>
+              </div>
+            </div>
+          )}
+
+          {/* Riwayat */}
+          <div>
+            <h4 className="mb-2 font-semibold">Riwayat Persetujuan</h4>
+            <ol className="space-y-2 border-l-2 border-slate-200 pl-4 dark:border-slate-700">
+              {data.logs.map((l: any) => (
+                <li key={l.id} className="text-sm">
+                  <b>{l.user_name}</b> <span className="text-slate-500">({ROLE_LABELS[l.role as keyof typeof ROLE_LABELS] || l.role})</span> — {ACTION_LABEL[l.action] || l.action}
+                  {l.status_to && l.status_from !== l.status_to && <> → <StatusBadge status={l.status_to} /></>}
+                  <span className="ml-2 text-xs text-slate-400">{formatDate(l.created_at, true)}</span>
+                  {l.notes && <div className="text-xs italic text-slate-500">“{l.notes}”</div>}
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {p.canSetReplacement && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/30">
+              <label className="label">Nomor Invoice Pengganti</label>
+              <div className="flex gap-2">
+                <input className="input" value={replacement || doc.no_invoice_pengganti || ''} onChange={(e) => setReplacement(e.target.value.toUpperCase())} />
+                <Button loading={busy === 'replacement'} onClick={() => act('replacement', { no_invoice_pengganti: replacement || doc.no_invoice_pengganti })}>Simpan</Button>
+              </div>
+            </div>
+          )}
+
+          {(p.canApprove || p.canRollback) && (
+            <div>
+              <label className="label">Catatan (wajib untuk tolak/revisi)</label>
+              <textarea className="input min-h-16" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
+          )}
+
+          <div className="no-print flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+            {p.canDelete && (
+              <Button variant="ghost" className="text-red-600" loading={busy === 'delete'} onClick={() => act('delete')}>
+                <Trash2 className="h-4 w-4" /> Hapus
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => { setWa({ to: '', message: `Mohon cek ${mod.title} No. ${doc[mod.numberField]} (${doc.cabang_name}) - status ${doc.status}. ${location.origin}${mod.path}?id=${doc.id}` }); setWaOpen(true); }}>
+              <MessageCircle className="h-4 w-4" /> Kirim WA
+            </Button>
+            <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}`, '_blank')}>
+              <Printer className="h-4 w-4" /> Cetak
+            </Button>
+            {p.canRollback && (
+              <Button variant="warning" loading={busy === 'rollback'} onClick={() => act('rollback')} title={`Maks. ${ROLLBACK_MAX_DAYS} hari`}>
+                <Undo2 className="h-4 w-4" /> Rollback
+              </Button>
+            )}
+            {p.canEdit && (
+              <Button variant="secondary" onClick={() => onEdit(doc.id)}>
+                <Pencil className="h-4 w-4" /> Ubah
+              </Button>
+            )}
+            {p.canSubmit && (
+              <Button loading={busy === 'submit'} onClick={() => act('submit')}>
+                <Send className="h-4 w-4" /> Ajukan
+              </Button>
+            )}
+            {p.canApprove && (
+              <>
+                <Button variant="danger" loading={busy === 'reject'} onClick={() => act('reject')}>
+                  <X className="h-4 w-4" /> Tolak
+                </Button>
+                {!mod.noDraft && (
+                  <Button variant="warning" loading={busy === 'revision'} onClick={() => act('revision')}>
+                    <RotateCcw className="h-4 w-4" /> Revisi
+                  </Button>
+                )}
+                <Button variant="success" loading={busy === 'approve'} onClick={() => act('approve', p.itemVerification ? { item_approvals: itemOk } : {})}>
+                  <Check className="h-4 w-4" /> Setujui
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      <Modal open={waOpen} onClose={() => setWaOpen(false)} title="Kirim WhatsApp Manual" size="sm"
+        footer={<Button onClick={async () => { try { await api.post('/notify', wa); toast.success('Pesan masuk antrean WA'); setWaOpen(false); } catch (e) { toast.error(errMsg(e)); } }}>Kirim</Button>}>
+        <label className="label">Nomor tujuan</label>
+        <input className="input mb-3" placeholder="08xxxxxxxxxx" value={wa.to} onChange={(e) => setWa({ ...wa, to: e.target.value })} />
+        <label className="label">Pesan</label>
+        <textarea className="input min-h-32" value={wa.message} onChange={(e) => setWa({ ...wa, message: e.target.value })} />
+        <a className="mt-2 inline-block text-xs text-brand-700 underline" target="_blank" rel="noreferrer"
+          href={`https://wa.me/${wa.to.replace(/^0/, '62').replace(/\D/g, '')}?text=${encodeURIComponent(wa.message)}`}>
+          atau buka langsung di WhatsApp
+        </a>
+      </Modal>
+    </Modal>
+  );
+}
