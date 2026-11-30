@@ -32,6 +32,7 @@ import { api, errMsg } from '../lib/api';
 import { cn, formatDate } from '../lib/utils';
 import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, ROLE_LABELS, ROLES, type Role } from '../../shared/config';
 import { Button, Modal, useToast } from './ui';
+import ImpersonateDialog from './ImpersonateDialog';
 
 interface MenuItem {
   to: string;
@@ -209,44 +210,6 @@ function NotificationBell({ count }: { count: number }) {
   );
 }
 
-function Impersonate({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { setSession } = useAuth();
-  const toast = useToast();
-  const [users, setUsers] = useState<any[]>([]);
-  const [q, setQ] = useState('');
-  useEffect(() => {
-    if (open) api.get('/users-lite').then((r) => setUsers(r.data));
-  }, [open]);
-  const go = async (id: number) => {
-    try {
-      const r = await api.post('/auth/impersonate', { user_id: id });
-      sessionStorage.setItem('bm_imp', '1');
-      await setSession(r.data.token);
-      location.href = '/';
-    } catch (e) {
-      toast.error(errMsg(e));
-    }
-  };
-  const list = users.filter((u) => `${u.display_name} ${u.email} ${u.role} ${u.cabang_name}`.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <Modal open={open} onClose={onClose} title="Impersonasi User (Simulasi Akun)" size="md">
-      <input className="input mb-3" placeholder="Cari nama / role / cabang" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="divide-y divide-slate-100 dark:divide-slate-800">
-        {list.map((u) => (
-          <button key={u.id} onClick={() => go(u.id)} className="flex w-full items-center justify-between p-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800">
-            <span>
-              <b>{u.display_name}</b> <span className="text-slate-500">{u.email}</span>
-            </span>
-            <span className="text-xs text-slate-500">
-              {ROLE_LABELS[u.role as Role]} {u.cabang_name ? `• ${u.cabang_name}` : ''}
-            </span>
-          </button>
-        ))}
-      </div>
-    </Modal>
-  );
-}
-
 export default function Shell({ children }: { children: ReactNode }) {
   const { user, logout, setSession } = useAuth();
   const { theme, toggle } = useTheme();
@@ -380,7 +343,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
       </div>
-      <Impersonate open={impOpen} onClose={() => setImpOpen(false)} />
+      <ImpersonateDialog open={impOpen} onClose={() => setImpOpen(false)} />
     </div>
   );
 }
