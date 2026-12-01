@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Circle, Clock, Copy, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
+import { Check, Copy, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
-import { cn, formatCurrency, formatDate } from '../lib/utils';
-import { fileUrls, PARALLEL_STATUS, ROLE_LABELS, ROLLBACK_MAX_DAYS, stepDone, type ModuleDef } from '../../shared/config';
+import { cn, formatCurrency } from '../lib/utils';
+import { PARALLEL_STATUS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
 import { displayValue, useLookup } from './FieldInput';
-import { Button, confetti, Modal, Spinner, StatusBadge, useToast } from './ui';
+import { Button, confetti, Modal, Spinner, useToast } from './ui';
 import { refreshBadges } from './Shell';
+import { ApprovalStepper, copyText, DocHero, HistoryTimeline, InfoSections, ModuleHighlights, SectionTitle } from './DocSummary';
 
 const ACTION_LABEL: Record<string, string> = {
   CREATE: 'Membuat draft',
@@ -17,24 +18,6 @@ const ACTION_LABEL: Record<string, string> = {
   DELETE: 'Menghapus',
   REPLACEMENT: 'Input invoice pengganti',
 };
-
-/** Salin teks ke clipboard (fallback untuk browser lama / non-HTTPS). */
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
-  }
-}
 
 /** Sorotan No. Invoice (Cancel Invoice): satu kolom, dipisah "&", tombol salin per nomor. */
 function InvoiceHighlight({ numbers }: { numbers: string[] }) {
@@ -172,10 +155,7 @@ export default function DocDetail({
   if (!id) return null;
   const doc = data?.doc;
   const p = data?.permissions || {};
-  const approvedLog = (status: string) => data?.logs.filter((l: any) => l.action === 'APPROVE' && l.status_from === status);
-  const curIdx = data ? data.steps.findIndex((s: any) => s.status === doc.status) : -1;
   const isParallel = doc?.status === PARALLEL_STATUS;
-  const approvals: string[] = doc?.parallel_approvals || [];
 
   const actionBar = data ? (
       <>
@@ -234,52 +214,15 @@ export default function DocDetail({
         <Spinner />
       ) : (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={doc.status} />
-            <span className="text-sm text-slate-500">
-              {doc.cabang_name} • oleh {doc.nama_admin} • {formatDate(doc.created_at, true)}
-            </span>
-            {doc.print_status === 'PRINTED' && <span className="text-xs text-slate-400">Dicetak {doc.printed_by} {formatDate(doc.printed_at, true)}</span>}
-          </div>
+          <DocHero mod={mod} doc={doc} />
           {doc.rejection_reason && doc.status === 'REJECTED' && (
-            <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700"><b>Alasan ditolak:</b> {doc.rejection_reason}</div>
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"><b>Alasan ditolak:</b> {doc.rejection_reason}</div>
           )}
           {doc.revision_notes && doc.status === 'DRAFT' && (
-            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800"><b>Catatan revisi:</b> {doc.revision_notes}</div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"><b>Catatan revisi:</b> {doc.revision_notes}</div>
           )}
 
-          {/* Timeline approval */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-            <span className="flex items-center gap-1 font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Pengajuan</span>
-            {data.steps.map((s: any, i: number) => {
-              // Setelah Kepala Bengkel (tahap pertama), semua tahap berjalan paralel
-              const done =
-                doc.status === 'FINISH' || (isParallel ? i === 0 || stepDone(s, approvals) : curIdx > -1 && i < curIdx);
-              const active = isParallel ? i > 0 && !done : i === curIdx;
-              const log = approvedLog(s.status)?.at(-1);
-              const roleDone = s.parallel && !done ? approvals.filter((a) => a.startsWith(s.status + ':')).map((a) => ROLE_LABELS[a.split(':')[1] as keyof typeof ROLE_LABELS] || a.split(':')[1]) : [];
-              return (
-                <span key={s.status} className="flex items-center gap-1">
-                  <span className="text-slate-300">{i > 1 ? '|' : '→'}</span>
-                  {i === 1 && <span className="rounded bg-sky-100 px-1 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">paralel</span>}
-                  <span className={cn('flex items-center gap-1', done ? 'font-semibold text-emerald-700' : active ? 'font-semibold text-amber-600' : 'text-slate-400')}>
-                    {done ? <CheckCircle2 className="h-4 w-4" /> : active ? <Clock className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
-                    {s.label}
-                    {roleDone.length > 0 && <span>({roleDone.join(', ')} ✓)</span>}
-                    {done && log && <span className="font-normal text-slate-500">({log.user_name})</span>}
-                  </span>
-                </span>
-              );
-            })}
-            {data.steps.length > 1 && (
-              <span className="flex items-center gap-1">
-                <span className="text-slate-300">→</span>
-                <span className={cn('flex items-center gap-1', doc.status === 'FINISH' ? 'font-semibold text-emerald-700' : 'text-slate-400')}>
-                  {doc.status === 'FINISH' ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />} Selesai
-                </span>
-              </span>
-            )}
-          </div>
+          <ApprovalStepper data={data} />
 
           {mod.key === 'cancel_invoice' && (
             <InvoiceHighlight
@@ -287,37 +230,13 @@ export default function DocDetail({
             />
           )}
 
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
-            {mod.headerFields
-              .filter((f) => !(f.legacy && (doc[f.name] === null || doc[f.name] === undefined || doc[f.name] === '')))
-              .filter((f) => !(mod.key === 'cancel_invoice' && (f.name === 'no_invoice' || f.name === 'no_invoice_2')))
-              .map((f) => (
-              <div key={f.name} className={f.span === 2 ? 'col-span-2' : ''}>
-                <div className="label">{f.label}</div>
-                <div className="whitespace-pre-wrap text-sm font-medium">
-                  {f.type === 'file' ? (
-                    fileUrls(doc[f.name]).length ? (
-                      <span className="flex flex-wrap gap-x-3">
-                        {fileUrls(doc[f.name]).map((u, i, all) => (
-                          <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand-700 underline">
-                            {all.length > 1 ? `Lihat file ${i + 1}` : 'Lihat file'}
-                          </a>
-                        ))}
-                      </span>
-                    ) : (
-                      '-'
-                    )
-                  ) : (
-                    <LookupCell f={f} v={doc[f.name]} />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          <ModuleHighlights mod={mod} data={data} />
+
+          <InfoSections mod={mod} doc={doc} />
 
           {mod.itemFields && (
             <div>
-              <h4 className="mb-2 font-semibold">
+              <h4 className="mb-2.5 text-sm font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">
                 {mod.itemTitle}
                 {p.itemVerification && <span className="ml-2 text-xs font-normal text-amber-600">Centang item yang disetujui (verifikasi per baris)</span>}
               </h4>
@@ -357,17 +276,8 @@ export default function DocDetail({
 
           {/* Riwayat */}
           <div>
-            <h4 className="mb-2 font-semibold">Riwayat Persetujuan</h4>
-            <ol className="space-y-2 border-l-2 border-slate-200 pl-4 dark:border-slate-700">
-              {data.logs.map((l: any) => (
-                <li key={l.id} className="text-sm">
-                  <b>{l.user_name}</b> <span className="text-slate-500">({ROLE_LABELS[l.role as keyof typeof ROLE_LABELS] || l.role})</span> — {ACTION_LABEL[l.action] || l.action}
-                  {l.status_to && l.status_from !== l.status_to && <> → <StatusBadge status={l.status_to} /></>}
-                  <span className="ml-2 text-xs text-slate-400">{formatDate(l.created_at, true)}</span>
-                  {l.notes && <div className="text-xs italic text-slate-500">“{l.notes}”</div>}
-                </li>
-              ))}
-            </ol>
+            <SectionTitle>Riwayat Persetujuan</SectionTitle>
+            <HistoryTimeline logs={data.logs} actionLabel={ACTION_LABEL} />
           </div>
 
           {p.canSetReplacement && (
