@@ -44,6 +44,29 @@ export default function DocDetail({
   const [replacement, setReplacement] = useState('');
   const [waOpen, setWaOpen] = useState(false);
   const [wa, setWa] = useState({ to: '', message: '' });
+  const [waList, setWaList] = useState<{ mode: string; recipients: any[] } | null>(null);
+  const [waManual, setWaManual] = useState(false);
+
+  const openWa = () => {
+    if (!data) return;
+    const d = data.doc;
+    setWa({ to: '', message: `Mohon cek ${mod.title} No. ${d[mod.numberField]} (${d.cabang_name}) - status ${d.status}. ${location.origin}${mod.path}?id=${d.id}` });
+    setWaList(null);
+    setWaManual(false);
+    setWaOpen(true);
+    api
+      .get(`/tx/${mod.key}/${d.id}/wa-recipients`)
+      .then((r) => {
+        setWaList(r.data);
+        const first = r.data.recipients.find((x: any) => x.phone);
+        if (first) setWa((w) => ({ ...w, to: first.phone }));
+        else setWaManual(true);
+      })
+      .catch(() => {
+        setWaList({ mode: '', recipients: [] });
+        setWaManual(true);
+      });
+  };
 
   const load = () => {
     if (!id) return;
@@ -99,8 +122,59 @@ export default function DocDetail({
   const isParallel = doc?.status === PARALLEL_STATUS;
   const approvals: string[] = doc?.parallel_approvals || [];
 
+  const actionBar = data ? (
+      <>
+        {p.canDelete && (
+          <Button variant="ghost" className="text-red-600" loading={busy === 'delete'} onClick={() => act('delete')}>
+            <Trash2 className="h-4 w-4" /> Hapus
+          </Button>
+        )}
+        <Button variant="secondary" onClick={openWa}>
+          <MessageCircle className="h-4 w-4" /> Kirim WA
+        </Button>
+        <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}`, '_blank')}>
+          <Printer className="h-4 w-4" /> Cetak
+        </Button>
+        {mod.key === 'mediator' && (
+          <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}?doc=kwitansi`, '_blank')}>
+            <Receipt className="h-4 w-4" /> Kwitansi
+          </Button>
+        )}
+        {p.canRollback && (
+          <Button variant="warning" loading={busy === 'rollback'} onClick={() => act('rollback')} title={`Maks. ${ROLLBACK_MAX_DAYS} hari`}>
+            <Undo2 className="h-4 w-4" /> Rollback
+          </Button>
+        )}
+        {p.canEdit && (
+          <Button variant="secondary" onClick={() => onEdit(doc.id)}>
+            <Pencil className="h-4 w-4" /> Ubah
+          </Button>
+        )}
+        {p.canSubmit && (
+          <Button loading={busy === 'submit'} onClick={() => act('submit')}>
+            <Send className="h-4 w-4" /> Ajukan
+          </Button>
+        )}
+        {p.canApprove && (
+          <>
+            <Button variant="danger" loading={busy === 'reject'} onClick={() => act('reject')}>
+              <X className="h-4 w-4" /> Tolak
+            </Button>
+            {!mod.noDraft && (
+              <Button variant="warning" loading={busy === 'revision'} onClick={() => act('revision')}>
+                <RotateCcw className="h-4 w-4" /> Revisi
+              </Button>
+            )}
+            <Button variant="success" loading={busy === 'approve'} onClick={() => act('approve', p.itemVerification ? { item_approvals: itemOk } : {})}>
+              <Check className="h-4 w-4" /> Setujui{p.approveAs?.length && isParallel ? ` sbg ${p.approveAs.join(' & ')}` : ''}
+            </Button>
+          </>
+        )}
+      </>
+  ) : null;
+
   return (
-    <Modal open={!!id} onClose={onClose} size="xl" title={doc ? `${mod.shortTitle} • ${doc[mod.numberField]}` : 'Memuat...'}>
+    <Modal open={!!id} onClose={onClose} size="xl" footer={actionBar} title={doc ? `${mod.shortTitle} • ${doc[mod.numberField]}` : 'Memuat...'}>
       {!data ? (
         <Spinner />
       ) : (
@@ -249,60 +323,50 @@ export default function DocDetail({
             </div>
           )}
 
-          <div className="no-print flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-            {p.canDelete && (
-              <Button variant="ghost" className="text-red-600" loading={busy === 'delete'} onClick={() => act('delete')}>
-                <Trash2 className="h-4 w-4" /> Hapus
-              </Button>
-            )}
-            <Button variant="secondary" onClick={() => { setWa({ to: '', message: `Mohon cek ${mod.title} No. ${doc[mod.numberField]} (${doc.cabang_name}) - status ${doc.status}. ${location.origin}${mod.path}?id=${doc.id}` }); setWaOpen(true); }}>
-              <MessageCircle className="h-4 w-4" /> Kirim WA
-            </Button>
-            <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}`, '_blank')}>
-              <Printer className="h-4 w-4" /> Cetak
-            </Button>
-            {mod.key === 'mediator' && (
-              <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}?doc=kwitansi`, '_blank')}>
-                <Receipt className="h-4 w-4" /> Kwitansi
-              </Button>
-            )}
-            {p.canRollback && (
-              <Button variant="warning" loading={busy === 'rollback'} onClick={() => act('rollback')} title={`Maks. ${ROLLBACK_MAX_DAYS} hari`}>
-                <Undo2 className="h-4 w-4" /> Rollback
-              </Button>
-            )}
-            {p.canEdit && (
-              <Button variant="secondary" onClick={() => onEdit(doc.id)}>
-                <Pencil className="h-4 w-4" /> Ubah
-              </Button>
-            )}
-            {p.canSubmit && (
-              <Button loading={busy === 'submit'} onClick={() => act('submit')}>
-                <Send className="h-4 w-4" /> Ajukan
-              </Button>
-            )}
-            {p.canApprove && (
-              <>
-                <Button variant="danger" loading={busy === 'reject'} onClick={() => act('reject')}>
-                  <X className="h-4 w-4" /> Tolak
-                </Button>
-                {!mod.noDraft && (
-                  <Button variant="warning" loading={busy === 'revision'} onClick={() => act('revision')}>
-                    <RotateCcw className="h-4 w-4" /> Revisi
-                  </Button>
-                )}
-                <Button variant="success" loading={busy === 'approve'} onClick={() => act('approve', p.itemVerification ? { item_approvals: itemOk } : {})}>
-                  <Check className="h-4 w-4" /> Setujui{p.approveAs?.length && isParallel ? ` sbg ${p.approveAs.join(' & ')}` : ''}
-                </Button>
-              </>
-            )}
-          </div>
         </div>
       )}
       <Modal open={waOpen} onClose={() => setWaOpen(false)} title="Kirim WhatsApp Manual" size="sm"
         footer={<Button onClick={async () => { try { await api.post('/notify', wa); toast.success('Pesan masuk antrean WA'); setWaOpen(false); } catch (e) { toast.error(errMsg(e)); } }}>Kirim</Button>}>
         <label className="label">Nomor tujuan</label>
-        <input className="input mb-3" placeholder="08xxxxxxxxxx" value={wa.to} onChange={(e) => setWa({ ...wa, to: e.target.value })} />
+        {!waList ? (
+          <div className="mb-3 text-sm text-slate-500">Memuat daftar tujuan...</div>
+        ) : (
+          <>
+            {waList.recipients.length > 0 && (
+              <select
+                className="input mb-2"
+                value={waManual ? '__manual' : wa.to}
+                onChange={(e) => {
+                  if (e.target.value === '__manual') { setWaManual(true); setWa({ ...wa, to: '' }); }
+                  else { setWaManual(false); setWa({ ...wa, to: e.target.value }); }
+                }}
+              >
+                <option value="" disabled>
+                  {waList.mode === 'requester' ? '-- Pilih pengaju --' : '-- Pilih Kepala Bengkel / Approver --'}
+                </option>
+                {Object.entries(
+                  waList.recipients.reduce((g: Record<string, any[]>, r: any) => ((g[r.role_label] ||= []).push(r), g), {}),
+                ).map(([label, rows]) => (
+                  <optgroup key={label} label={waList.mode === 'requester' ? `Pengaju (${label})` : label}>
+                    {(rows as any[]).map((r) => (
+                      <option key={r.id} value={r.phone} disabled={!r.phone}>
+                        {r.name} — {r.phone || 'belum ada No. HP'}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value="__manual">Nomor lain (ketik manual)...</option>
+              </select>
+            )}
+            {waList.recipients.length === 0 && (
+              <p className="mb-2 text-xs text-amber-600">Tidak ada user tujuan dengan No. HP terdaftar, ketik nomor manual.</p>
+            )}
+            {waManual && (
+              <input className="input mb-3" placeholder="08xxxxxxxxxx" value={wa.to} onChange={(e) => setWa({ ...wa, to: e.target.value })} />
+            )}
+            {!waManual && <div className="mb-3" />}
+          </>
+        )}
         <label className="label">Pesan</label>
         <textarea className="input min-h-32" value={wa.message} onChange={(e) => setWa({ ...wa, message: e.target.value })} />
         <a className="mt-2 inline-block text-xs text-brand-700 underline" target="_blank" rel="noreferrer"

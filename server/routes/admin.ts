@@ -7,7 +7,7 @@ import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireRole }
 import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js';
 import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
-import { enqueueWA, FALLBACK_TEMPLATES, fonnteDevices, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
+import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
 
 export const router = Router();
 
@@ -227,7 +227,7 @@ settings.post(
   ah(async (req, res) => {
     const { token, isEnabled, superPhoneNumber, sendDelaySeconds } = req.body || {};
     await setSetting('whatsapp', {
-      token: String(token || ''),
+      token: String(token || '').trim(),
       isEnabled: !!isEnabled,
       superPhoneNumber: normalizePhone(superPhoneNumber),
       sendDelaySeconds: Math.max(1, Number(sendDelaySeconds) || 5),
@@ -238,10 +238,10 @@ settings.post(
 settings.post(
   '/whatsapp/check',
   ah(async (req, res) => {
-    const token = req.body?.token || (await getWASettings()).token;
+    const token = String(req.body?.token || (await getWASettings()).token || '').trim();
     if (!token) throw new HttpError(400, 'Token Fonnte belum diisi');
     try {
-      res.json(await fonnteDevices(token));
+      res.json(await fonnteCheck(token));
     } catch (e: any) {
       throw new HttpError(502, 'Gagal menghubungi Fonnte: ' + e?.message);
     }

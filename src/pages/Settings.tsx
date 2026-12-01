@@ -49,7 +49,29 @@ export default function Settings() {
           <Button loading={busy === 'w'} onClick={() => run('w', () => api.post('/settings/whatsapp', wa))}>Simpan</Button>
           <Button variant="secondary" loading={busy === 'k'} onClick={async () => { setBusy('k'); try { const r = await api.post('/settings/whatsapp/check', { token: wa.token }); setCheck(r.data); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); } }}>Cek Koneksi Perangkat</Button>
         </div>
-        {check && <pre className="mt-3 max-h-48 overflow-auto rounded bg-slate-900 p-3 text-xs text-emerald-300">{JSON.stringify(check, null, 2)}</pre>}
+        {check && (
+          <div className={cn('mt-3 rounded-lg border p-3 text-sm', check.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300')}>
+            <div className="font-semibold">{check.ok ? 'Terhubung' : 'Belum bisa mengirim'}{check.tokenType && <span className="ml-2 rounded bg-white/60 px-1.5 py-0.5 text-[11px] font-medium dark:bg-black/20">{check.tokenType === 'device' ? 'Token perangkat' : 'Token akun'}</span>}</div>
+            <div className="mt-1">{check.message}</div>
+            {check.tokenType === 'device' && (
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
+                <div>Nomor: <b>{check.device || '-'}</b></div>
+                <div>Nama: <b>{check.name || '-'}</b></div>
+                <div>Status: <b>{check.device_status || '-'}</b></div>
+                <div>Kuota: <b>{check.quota ?? '-'}</b>{check.package ? ` (${check.package})` : ''}</div>
+              </div>
+            )}
+            {check.tokenType === 'account' && Array.isArray(check.devices) && check.devices.length > 0 && (
+              <ul className="mt-2 list-disc pl-5 text-xs">
+                {check.devices.map((d: any, i: number) => <li key={i}>{d.name || '-'} • {d.device} • {d.status}</li>)}
+              </ul>
+            )}
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer opacity-70">Respons mentah Fonnte</summary>
+              <pre className="mt-1 max-h-48 overflow-auto rounded bg-slate-900 p-3 text-emerald-300">{JSON.stringify(check.raw ?? check, null, 2)}</pre>
+            </details>
+          </div>
+        )}
         <h4 className="mb-2 mt-5 text-sm font-semibold">Antrean WA terbaru {(wa.queue || []).map((s: any) => `• ${s.status}: ${s.n}`).join(' ')}</h4>
         <DataTable
           id="wa_queue"
