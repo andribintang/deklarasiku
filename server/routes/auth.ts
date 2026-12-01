@@ -1,14 +1,20 @@
 import { Router } from 'express';
-import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireRole, signToken } from '../auth.js';
-import { exec, one } from '../db.js';
+import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken } from '../auth.js';
+import { exec, one, q } from '../db.js';
+import { isBranchRole } from '../../shared/config.js';
 
 export const router = Router();
 
 async function profile(id: number) {
   const u = await loadUser(id);
   const row = await one<any>('SELECT signature, area_operasional, wilayah, password_changed_at FROM users WHERE id = ?', [id]);
+  const ids = u?.cabang_ids || [];
+  const cab = ids.length ? await q<any>(`SELECT id, name FROM cabang WHERE id IN (${ids.map(() => '?').join(',')})`, ids) : [];
+  const primary = cab.find((c: any) => Number(c.id) === Number(u?.cabang_id)) || cab[0];
   return {
     ...u,
+    cabang_name: primary?.name || null,
+    cabang_names: cab.map((c: any) => c.name),
     signature: row?.signature || null,
     area_operasional: row?.area_operasional,
     wilayah: row?.wilayah,
@@ -86,10 +92,25 @@ router.put(
       sets.push('signature = ?');
       vals.push(sig || null);
     }
-    // Cabang hanya boleh di-set sendiri saat onboarding (belum punya cabang)
-    if (req.body.cabang_id && !u.cabang_ids.length) {
-      sets.push('cabang_id = ?', 'cabang_ids = ?');
-      vals.push(Number(req.body.cabang_id), JSON.stringify([Number(req.body.cabang_id)]));
+    if (req.body.email !== undefined) {
+      const email = String(req.body.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Format email tidak valid');
+      if (email !== u.email) {
+        if (await one('SELECT id FROM users WHERE email = ? AND id <> ?', [email, u.id])) throw new HttpError(409, 'Email sudah dipakai user lain');
+        sets.push('email = ?');
+        vals.push(email);
+      }
+    }
+    // Cabang utama: boleh diubah sendiri. Untuk user multi-cabang, cabang utama lama diganti yang baru.
+    if (req.body.cabang_id !== undefined) {
+      const cid = Number(req.body.cabang_id) || null;
+      if (!cid && isBranchRole(u.role)) throw new HttpError(400, 'Cabang wajib dipilih');
+      if (cid && !(await one('SELECT id FROM cabang WHERE id = ? AND is_active = 1', [cid]))) throw new HttpError(400, 'Cabang tidak ditemukan');
+      if (cid !== (u.cabang_id ? Number(u.cabang_id) : null)) {
+        const rest = u.cabang_ids.filter((x) => x !== Number(u.cabang_id) && x !== cid);
+        sets.push('cabang_id = ?', 'cabang_ids = ?');
+        vals.push(cid, JSON.stringify(cid ? [cid, ...rest] : rest));
+      }
     }
     if (sets.length) await exec(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, [...vals, u.id]);
     res.json({ user: await profile(u.id) });
@@ -113,12 +134,14 @@ router.post(
 /** SUPER_ADMIN masuk sebagai user lain untuk menguji alur */
 router.post(
   '/impersonate',
-  requireAuth(),
-  requireRole('SUPER_ADMIN'),
+  requireAuth(true),
+  requireImpersonator,
   ah(async (req, res) => {
     const target = await loadUser(Number(req.body?.user_id));
     if (!target) throw new HttpError(404, 'User tidak ditemukan');
-    res.json({ token: signToken(target.id, req.user!.id), user: await profile(target.id) });
+    // Saat sedang impersonasi, ganti langsung ke user lain dengan tetap mengingat super admin asli
+    const orig = req.user!.impersonated_by || req.user!.id;
+    res.json({ token: target.id === orig ? signToken(orig) : signToken(target.id, orig), user: await profile(target.id) });
   }),
 );
 

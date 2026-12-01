@@ -16,7 +16,8 @@ interface LiteUser {
   cabang_name: string | null;
 }
 
-export default function ImpersonateDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** `currentUserId` diisi saat sedang impersonasi: dialog jadi "Ganti User" tanpa perlu kembali ke super admin dulu. */
+export default function ImpersonateDialog({ open, onClose, currentUserId }: { open: boolean; onClose: () => void; currentUserId?: number }) {
   const { setSession } = useAuth();
   const toast = useToast();
   const [users, setUsers] = useState<LiteUser[] | null>(null);
@@ -31,6 +32,7 @@ export default function ImpersonateDialog({ open, onClose }: { open: boolean; on
   }, [open, toast]);
 
   const go = async (u: LiteUser) => {
+    if (u.id === currentUserId) return onClose();
     try {
       const r = await api.post('/auth/impersonate', { user_id: u.id });
       sessionStorage.setItem('bm_imp', '1');
@@ -80,18 +82,21 @@ export default function ImpersonateDialog({ open, onClose }: { open: boolean; on
         sortable: false,
         noExport: true,
         align: 'right',
-        render: (u) => (
+        render: (u) =>
+          u.id === currentUserId ? (
+            <span className="rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Sedang aktif</span>
+          ) : (
           <button
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={(e) => { e.stopPropagation(); go(u); }}
           >
-            <LogIn className="h-3.5 w-3.5" /> Masuk
+            <LogIn className="h-3.5 w-3.5" /> {currentUserId ? 'Ganti' : 'Masuk'}
           </button>
         ),
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [currentUserId],
   );
 
   const chip = (key: Role | 'ALL', label: string, n: number) => (
@@ -111,8 +116,12 @@ export default function ImpersonateDialog({ open, onClose }: { open: boolean; on
   );
 
   return (
-    <Modal open={open} onClose={onClose} title="Impersonasi User (Simulasi Akun)" size="xl">
-      <p className="mb-3 text-sm text-slate-500">Pilih user untuk masuk sebagai user tersebut. Klik baris atau tombol Masuk.</p>
+    <Modal open={open} onClose={onClose} title={currentUserId ? 'Ganti User Impersonasi' : 'Impersonasi User (Simulasi Akun)'} size="xl">
+      <p className="mb-3 text-sm text-slate-500">
+        {currentUserId
+          ? 'Pilih user lain untuk langsung pindah akun, tanpa perlu kembali ke Super Admin dulu. Klik baris atau tombol Ganti.'
+          : 'Pilih user untuk masuk sebagai user tersebut. Klik baris atau tombol Masuk.'}
+      </p>
       <div className="mb-3 flex flex-wrap gap-1.5">
         {chip('ALL', 'Semua Role', all.length)}
         {ROLES.filter((r) => counts[r]).map((r) => chip(r, ROLE_LABELS[r], counts[r]))}
