@@ -53,6 +53,44 @@ router.get(
   }),
 );
 
+// Manifest PWA dinamis: nama & ikon aplikasi di HP ikut pengaturan branding.
+router.get(
+  '/public/manifest',
+  ah(async (_req, res) => {
+    const b = await getBranding();
+    const icons: any[] = [];
+    // Ikon unggahan Super Admin dipakai lebih dulu; ikon bawaan tetap disertakan sebagai cadangan ukuran 192/512.
+    if (b.iconUrl) icons.push({ src: b.iconUrl, sizes: 'any', purpose: 'any' });
+    icons.push(
+      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    );
+    const name = [b.appSubtitle, b.appName].filter(Boolean).join(' ') || 'System Approval H2 Bintang Motor';
+    res.set('Cache-Control', 'no-cache');
+    res.type('application/manifest+json').send(
+      JSON.stringify({
+        name,
+        short_name: (b.appName || 'Approval BM').slice(0, 12),
+        description: 'Approval terpadu operasional bengkel Bintang Motor',
+        id: '/',
+        start_url: '/?source=pwa',
+        scope: '/',
+        display: 'standalone',
+        orientation: 'portrait',
+        background_color: '#f1f5f9',
+        theme_color: '#b91c1c',
+        lang: 'id',
+        icons,
+        shortcuts: [
+          { name: 'Approval Center', url: '/approval-center', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Deklarasi Bengkel Baru', url: '/workshop-expenses/new', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+        ],
+      }),
+    );
+  }),
+);
+
 // ------------------------------------------------------------ upload file (KTP, lampiran, logo)
 const uploadDir = path.resolve(env.UPLOAD_DIR);
 fs.mkdirSync(uploadDir, { recursive: true });

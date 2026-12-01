@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
 import { cn, statusLabel } from '../lib/utils';
 
@@ -54,23 +54,72 @@ export function Modal({
   footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
 }) {
+  useLockScroll(open);
   if (!open) return null;
   const w = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl', full: 'max-w-[96vw]' }[size];
+  // Di HP tampil sebagai bottom sheet (geser dari bawah, sudut atas membulat); di desktop tetap dialog tengah.
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:p-6" onMouseDown={onClose}>
-      <div className={cn('card my-4 w-full', w)} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
-          <h3 className="text-base font-semibold">{title}</h3>
-          <button onClick={onClose} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Tutup">
+    <div className="anim-fade fixed inset-0 z-50 flex items-end justify-center overflow-y-auto overscroll-contain bg-black/50 sm:items-start sm:p-6" onMouseDown={onClose}>
+      <div
+        className={cn('card modal-card anim-sheet flex max-h-[94dvh] w-full flex-col rounded-b-none rounded-t-2xl sm:my-4 sm:block sm:max-h-none sm:rounded-xl', w)}
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 dark:border-slate-800">
+          <h3 className="min-w-0 truncate text-base font-semibold">{title}</h3>
+          <button onClick={onClose} className="press -mr-1 rounded-full p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Tutup">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="max-h-[75vh] overflow-y-auto p-5">{children}</div>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:max-h-[75vh] sm:p-5', !footer && 'pb-safe-4')}>{children}</div>
         {footer && (
-          <div className="no-print sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-white/95 px-5 py-3 shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="no-print modal-foot sticky bottom-0 z-10 flex shrink-0 flex-wrap justify-end gap-2 border-t border-slate-200 bg-white/95 px-4 pt-3 shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur sm:rounded-b-xl sm:px-5 sm:pb-3 dark:border-slate-800 dark:bg-slate-900/95">
             {footer}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Kunci scroll halaman di belakang dialog/sheet (penting di HP agar tidak ikut tergulir). */
+export function useLockScroll(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [on]);
+}
+
+// ---------------------------------------------------------------- Bottom sheet (khusus menu HP)
+export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode }) {
+  useLockScroll(open);
+  if (!open) return null;
+  return (
+    <div className="no-print anim-fade fixed inset-0 z-50 flex items-end bg-black/45 lg:hidden" onClick={onClose}>
+      <div
+        className="anim-sheet max-h-[88dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl bg-white pb-safe shadow-2xl dark:bg-slate-900"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur dark:bg-slate-900/95">
+          <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+          {title && (
+            <div className="flex items-center justify-between px-5 pb-2 pt-2">
+              <h3 className="text-base font-bold">{title}</h3>
+              <button onClick={onClose} className="press rounded-full bg-slate-100 p-1.5 dark:bg-slate-800" aria-label="Tutup">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="px-4 pb-4">{children}</div>
       </div>
     </div>
   );
@@ -117,9 +166,9 @@ export function Empty({ text = 'Belum ada data' }: { text?: string }) {
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-2 sm:mb-4 sm:gap-3">
       <div>
-        <h1 className="text-xl font-bold">{title}</h1>
+        <h1 className="text-lg font-bold leading-tight sm:text-xl">{title}</h1>
         {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -141,12 +190,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={{ success: (t) => push('success', t), error: (t) => push('error', t) }}>
       {children}
-      <div className="no-print fixed right-3 top-3 z-[60] flex w-80 max-w-[calc(100vw-24px)] flex-col gap-2">
+      <div className="no-print fixed inset-x-3 top-[calc(env(safe-area-inset-top)+12px)] z-[60] flex flex-col gap-2 sm:inset-x-auto sm:right-3 sm:top-3 sm:w-80">
         {list.map((t) => (
           <div
             key={t.id}
             className={cn(
-              'flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm text-white shadow-lg',
+              'anim-fade flex items-start gap-2 rounded-xl px-3 py-2.5 text-sm text-white shadow-lg',
               t.type === 'success' ? 'bg-emerald-600' : 'bg-red-600',
             )}
           >
