@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { ah, branchScope, HttpError, requireAuth } from '../auth.js';
-import { q } from '../db.js';
-import { MODULE_LIST, MODULES, type ModuleKey } from '../../shared/config.js';
+import { parseJson, q } from '../db.js';
+import { findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, pendingSteps, ROLE_LABELS, type ModuleKey, type Role } from '../../shared/config.js';
+import { actionRequired } from './transactions.js';
 
 export const router = Router();
 router.use(requireAuth());
 
-function filters(req: any, m: (typeof MODULE_LIST)[number], alias = 't') {
+function filters(req: { user?: any; query: any }, m: (typeof MODULE_LIST)[number], alias = 't') {
   const where = [`${alias}.deleted_at IS NULL`, `${alias}.status <> 'DRAFT'`];
   const params: any[] = [];
   const [s, p] = branchScope(req.user, `${alias}.cabang_id`);
@@ -35,32 +36,178 @@ function filters(req: any, m: (typeof MODULE_LIST)[number], alias = 't') {
   return { where: where.join(' AND '), params };
 }
 
+type Mod = (typeof MODULE_LIST)[number];
+
+/** Label approver untuk tahap yang masih tertunda (dipakai grafik bottleneck). */
+const APPROVER_LABEL: Partial<Record<Role, string>> = { SERVICE_MANAGER: 'Service Manager' };
+function pendingLabels(m: Mod, doc: { status: string; parallel_approvals: string[]; adh_approval_active: any; cabang_id: any }): string[] {
+  if (doc.status !== PARALLEL_STATUS) {
+    const s = findStep(m, doc.status);
+    return s ? [s.label] : [];
+  }
+  const out: string[] = [];
+  for (const s of pendingSteps(m, doc)) {
+    if (!s.parallel) out.push(s.label);
+    else for (const r of s.roles) if (!doc.parallel_approvals.includes(`${s.status}:${r}`)) out.push(APPROVER_LABEL[r] || ROLE_LABELS[r]);
+  }
+  return out;
+}
+
+const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+/**
+ * Data dashboard. Bagian "periode" (KPI, kartu modul, cabang) mengikuti filter tanggal;
+ * bagian "saat ini" (antrean saya, bottleneck paralel, umur pengajuan) memakai semua
+ * dokumen yang masih berjalan; tren selalu 6 bulan terakhir. Semua dibatasi cabang sesuai role.
+ */
 router.get(
   '/dashboard',
   ah(async (req, res) => {
-    const out: any = { modules: {}, trend: [] };
-    const trendMap = new Map<string, any>();
+    const user = req.user!;
+    const { from, to, cabang_id } = req.query as Record<string, string>;
+    const now = new Date();
+    const trendFrom = `${ymKey(new Date(now.getFullYear(), now.getMonth() - 5, 1))}-01`;
+    const months: string[] = [];
+    for (let i = 5; i >= 0; i--) months.push(ymKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+    const trend = new Map<string, any>(months.map((ym) => [ym, { ym, submitted: 0, finished: 0, rejected: 0 }]));
+
+    const out: any = {
+      generated_at: now.toISOString(),
+      modules: {},
+      trend: [],
+      bottleneck: [],
+      aging: { d0: 0, d1: 0, d3: 0, d7: 0 },
+      branches: [],
+      queue: { total: 0, items: [] as any[] },
+      mine: { WAITING: 0, FINISH: 0, REJECTED: 0, DRAFT: 0 },
+      recent: [] as any[],
+    };
+    const bottleneck = new Map<string, { label: string; n: number; modules: Record<string, number> }>();
+    const branches = new Map<string, any>();
+    const queue: any[] = [];
+    const recent: any[] = [];
+
     for (const m of MODULE_LIST) {
-      if (m.deniedRoles?.includes(req.user!.role)) continue;
-      const f = filters(req, m);
-      const byStatus = await q<any>(
-        `SELECT t.status, COUNT(*) AS n, COALESCE(SUM(t.\`${m.totalField}\`),0) AS total FROM ${m.table} t WHERE ${f.where} GROUP BY t.status`,
-        f.params,
-      );
-      out.modules[m.key] = byStatus;
-      const trend = await q<any>(
-        `SELECT DATE_FORMAT(t.\`${m.dateField}\`, '%Y-%m') AS ym, COALESCE(SUM(t.\`${m.totalField}\`),0) AS total
-         FROM ${m.table} t WHERE ${f.where} AND t.status = 'FINISH' AND t.\`${m.dateField}\` >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-         GROUP BY ym ORDER BY ym`,
-        f.params,
-      );
-      for (const r of trend) {
-        const row = trendMap.get(r.ym) || { ym: r.ym };
-        row[m.key] = Number(r.total);
-        trendMap.set(r.ym, row);
+      if (m.deniedRoles?.includes(user.role)) continue;
+      const f = filters(req, m); // periode + cabang
+      const live = filters({ user, query: { cabang_id } }, m); // semua periode, cabang
+      const col = (c: string) => `t.\`${c}\``;
+
+      const [byStatus, cycle, branchRows, running, trendRows, mineRows, recentRows] = await Promise.all([
+        q<any>(`SELECT t.status, COUNT(*) AS n, COALESCE(SUM(${col(m.totalField)}),0) AS total FROM ${m.table} t WHERE ${f.where} GROUP BY t.status`, f.params),
+        q<any>(
+          `SELECT AVG(TIMESTAMPDIFF(MINUTE, t.submitted_at, t.finished_at)) AS mins FROM ${m.table} t
+           WHERE ${f.where} AND t.status = 'FINISH' AND t.submitted_at IS NOT NULL AND t.finished_at IS NOT NULL`,
+          f.params,
+        ),
+        q<any>(
+          `SELECT t.cabang_id, c.name AS cabang_name, COUNT(*) AS n, COALESCE(SUM(${col(m.totalField)}),0) AS total,
+             SUM(t.status LIKE 'WAITING%') AS waiting, SUM(t.status = 'FINISH') AS finish, SUM(t.status = 'REJECTED') AS rejected,
+             COALESCE(SUM(CASE WHEN t.status = 'FINISH' THEN ${col(m.totalField)} END),0) AS approved
+           FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE ${f.where} GROUP BY t.cabang_id, c.name`,
+          f.params,
+        ),
+        q<any>(
+          `SELECT t.id, t.status, t.cabang_id, t.parallel_approvals, t.submitted_at, c.adh_approval_active
+           FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE ${live.where} AND t.status LIKE 'WAITING%'`,
+          live.params,
+        ),
+        q<any>(
+          `SELECT DATE_FORMAT(${col(m.dateField)}, '%Y-%m') AS ym, COUNT(*) AS n,
+             SUM(t.status = 'FINISH') AS finished, SUM(t.status = 'REJECTED') AS rejected,
+             COALESCE(SUM(CASE WHEN t.status = 'FINISH' THEN ${col(m.totalField)} END),0) AS approved
+           FROM ${m.table} t WHERE ${live.where} AND ${col(m.dateField)} >= ? GROUP BY ym`,
+          [...live.params, trendFrom],
+        ),
+        q<any>(`SELECT t.status, COUNT(*) AS n FROM ${m.table} t WHERE t.deleted_at IS NULL AND t.submitted_by = ? GROUP BY t.status`, [user.id]),
+        q<any>(
+          `SELECT t.id, t.status, ${col(m.numberField)} AS doc_number, ${col(m.totalField)} AS total, t.nama_admin, c.name AS cabang_name,
+             COALESCE(t.last_action_at, t.submitted_at, t.created_at) AS at
+           FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE ${live.where}
+           ORDER BY at DESC, t.id DESC LIMIT 8`,
+          live.params,
+        ),
+      ]);
+
+      // ---- per modul (periode)
+      const parallel = new Map<string, number>();
+      let waitingKabeng = 0;
+      for (const r of running) {
+        const doc = { ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) };
+        if (r.status === 'WAITING_KABENG') waitingKabeng++;
+        for (const label of pendingLabels(m, doc)) {
+          if (r.status === PARALLEL_STATUS) parallel.set(label, (parallel.get(label) || 0) + 1);
+          const b = bottleneck.get(label) || { label, n: 0, modules: {} };
+          b.n++;
+          b.modules[m.key] = (b.modules[m.key] || 0) + 1;
+          bottleneck.set(label, b);
+        }
+        const days = r.submitted_at ? (now.getTime() - new Date(r.submitted_at).getTime()) / 86400000 : 0;
+        out.aging[days < 1 ? 'd0' : days < 3 ? 'd1' : days < 7 ? 'd3' : 'd7']++;
+      }
+      out.modules[m.key] = {
+        byStatus: byStatus.map((r) => ({ status: r.status, n: Number(r.n), total: Number(r.total) })),
+        avgHours: cycle[0]?.mins == null ? null : Number(cycle[0].mins) / 60,
+        running: running.length,
+        waitingKabeng,
+        waitingParallel: running.length - waitingKabeng,
+        parallel: [...parallel].map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n),
+      };
+
+      // ---- cabang
+      for (const r of branchRows) {
+        const k = String(r.cabang_id);
+        const b = branches.get(k) || { cabang_id: r.cabang_id, name: r.cabang_name || `Cabang #${r.cabang_id}`, n: 0, total: 0, approved: 0, waiting: 0, finish: 0, rejected: 0 };
+        b.n += Number(r.n);
+        b.waiting += Number(r.waiting);
+        b.finish += Number(r.finish);
+        b.rejected += Number(r.rejected);
+        // Cancel Invoice bukan biaya: tidak ikut nominal pengeluaran
+        if (m.key !== 'cancel_invoice') {
+          b.total += Number(r.total);
+          b.approved += Number(r.approved);
+        }
+        branches.set(k, b);
+      }
+
+      // ---- tren 6 bulan
+      for (const r of trendRows) {
+        const row = trend.get(r.ym);
+        if (!row) continue;
+        row.submitted += Number(r.n);
+        row.finished += Number(r.finished);
+        row.rejected += Number(r.rejected);
+        row[m.key] = Number(r.approved);
+      }
+
+      for (const r of mineRows) {
+        const k = r.status.startsWith('WAITING') ? 'WAITING' : r.status;
+        if (k in out.mine) out.mine[k] += Number(r.n);
+      }
+      for (const r of recentRows) recent.push({ ...r, module: m.key, total: Number(r.total) });
+
+      // ---- antrean saya
+      for (const r of await actionRequired(user, m)) {
+        queue.push({
+          module: m.key,
+          id: r.id,
+          status: r.status,
+          doc_number: r[m.numberField],
+          cabang_name: r.cabang_name,
+          nama_admin: r.nama_admin,
+          total: Number(r[m.totalField]) || 0,
+          submitted_at: r.submitted_at,
+        });
       }
     }
-    out.trend = [...trendMap.values()].sort((a, b) => a.ym.localeCompare(b.ym));
+
+    out.trend = [...trend.values()];
+    out.bottleneck = [...bottleneck.values()].sort((a, b) => b.n - a.n);
+    out.branches = [...branches.values()].sort((a, b) => b.total - a.total || b.n - a.n);
+    const ts = (v: any) => (v ? new Date(v).getTime() : 0);
+    queue.sort((a, b) => ts(a.submitted_at) - ts(b.submitted_at));
+    out.queue = { total: queue.length, items: queue.slice(0, 8) };
+    out.recent = recent.sort((a, b) => ts(b.at) - ts(a.at)).slice(0, 8);
     res.json(out);
   }),
 );
