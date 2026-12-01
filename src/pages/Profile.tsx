@@ -3,7 +3,7 @@ import SignatureCanvas from 'react-signature-canvas';
 import { api, errMsg } from '../lib/api';
 import { ROLE_LABELS } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
-import { Button, PageHeader, useToast } from '../components/ui';
+import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 
 export default function Profile() {
   const { user, refresh } = useAuth();
@@ -44,8 +44,8 @@ export default function Profile() {
       </div>
       <div className="card grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
         <h3 className="font-semibold sm:col-span-2">Ganti Password</h3>
-        <div><label className="label">Password lama</label><input type="password" className="input" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} /></div>
-        <div><label className="label">Password baru</label><input type="password" className="input" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} /></div>
+        <div><label className="label">Password lama</label><PasswordInput autoComplete="current-password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} /></div>
+        <div><label className="label">Password baru</label><PasswordInput autoComplete="new-password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} /></div>
         <div><Button loading={busy === 'pw'} onClick={() => run('pw', () => api.post('/auth/change-password', pw).then(() => setPw({ old_password: '', new_password: '' })), 'Password diubah')}>Ganti Password</Button></div>
       </div>
     </div>

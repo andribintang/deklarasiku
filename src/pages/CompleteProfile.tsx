@@ -4,7 +4,7 @@ import { Check, KeyRound, PenLine, Phone } from 'lucide-react';
 import { useAuth, type User } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { cn } from '../lib/utils';
-import { Button } from '../components/ui';
+import { Button, PasswordInput } from '../components/ui';
 import { compressImage } from '../components/MediatorKit';
 
 type Step = 'password' | 'phone' | 'signature';
@@ -112,15 +112,15 @@ function PasswordStep() {
       </div>
       <div>
         <label className="label">Password lama</label>
-        <input type="password" className="input" required autoComplete="current-password" value={f.old_password} onChange={set('old_password')} />
+        <PasswordInput required autoComplete="current-password" value={f.old_password} onChange={set('old_password')} />
       </div>
       <div>
         <label className="label">Password baru</label>
-        <input type="password" className="input" required minLength={6} autoComplete="new-password" value={f.new_password} onChange={set('new_password')} />
+        <PasswordInput required minLength={6} autoComplete="new-password" value={f.new_password} onChange={set('new_password')} />
       </div>
       <div>
         <label className="label">Ulangi password baru</label>
-        <input type="password" className="input" required autoComplete="new-password" value={f.confirm} onChange={set('confirm')} />
+        <PasswordInput required autoComplete="new-password" value={f.confirm} onChange={set('confirm')} />
       </div>
       <ErrorBox msg={err} />
       <div className="flex flex-col gap-2 sm:flex-row-reverse">

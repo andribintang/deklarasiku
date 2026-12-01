@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { CheckCircle2, Eye, EyeOff, Loader2, X, XCircle } from 'lucide-react';
 import { cn, statusLabel } from '../lib/utils';
 
 // ---------------------------------------------------------------- Button
@@ -236,4 +236,26 @@ export function confetti() {
   }
   document.body.appendChild(root);
   setTimeout(() => root.remove(), 1800);
+}
+
+// ---------------------------------------------------------------- PasswordInput
+/** Input tersembunyi (seperti password) dengan ikon mata untuk melihat/menyembunyikan isinya. */
+export function PasswordInput({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <input {...props} type={show ? 'text' : 'password'} className={cn('input pr-11', className)} />
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={() => setShow((v) => !v)}
+        onMouseDown={(e) => e.preventDefault()}
+        aria-label={show ? 'Sembunyikan' : 'Lihat'}
+        title={show ? 'Sembunyikan' : 'Lihat'}
+        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-slate-400 transition hover:text-slate-600 dark:hover:text-slate-200"
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
-import { Button } from '../components/ui';
+import { Button, PasswordInput } from '../components/ui';
 import { AppIcon } from '../context/BrandingContext';
 
 export default function Login() {
@@ -76,7 +76,7 @@ export default function Login() {
             </div>
             <div>
               <label className="label">Password</label>
-              <input className="input" type="password" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password || ''} onChange={set('password')} />
+              <PasswordInput required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password || ''} onChange={set('password')} />
             </div>
             {err && <div className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{err}</div>}
             <Button type="submit" className="w-full" loading={busy}>
