@@ -755,10 +755,16 @@ router.post(
     // Tahap Kepala Bengkel (berjenjang)
     const step = acts[0];
     const itemApprovals: Record<string, boolean> | undefined = req.body?.item_approvals;
-    if (step.itemVerification && itemApprovals && m.itemsTable) {
+    if (step.itemVerification && m.itemsTable) {
+      // Kepala Bengkel wajib memutuskan setiap item: dicentang (true) atau dihapus dari pengajuan (false).
+      // Item yang dihapus tetap tersimpan sebagai riwayat (is_approved = 0) dan tidak dihitung ke total.
       const items = await currentItems(m, doc.id);
-      for (const it of items) if (String(it.id) in itemApprovals) it.is_approved = itemApprovals[String(it.id)] ? 1 : 0;
-      if (!items.some((it) => it.is_approved)) throw new HttpError(400, 'Minimal satu item harus disetujui');
+      const decided = itemApprovals && typeof itemApprovals === 'object' ? itemApprovals : {};
+      const missing = items.filter((it) => typeof decided[String(it.id)] !== 'boolean');
+      if (items.length && missing.length)
+        throw new HttpError(400, `Masih ada ${missing.length} item yang belum dicentang. Centang semua item atau hapus item yang tidak disetujui.`);
+      for (const it of items) it.is_approved = decided[String(it.id)] ? 1 : 0;
+      if (items.length && !items.some((it) => it.is_approved)) throw new HttpError(400, 'Minimal satu item harus disetujui');
       const header: Record<string, any> = { ...doc };
       m.compute?.(header, items);
       for (const it of items) await exec(`UPDATE ${m.itemsTable} SET is_approved = ? WHERE id = ?`, [it.is_approved, it.id]);
