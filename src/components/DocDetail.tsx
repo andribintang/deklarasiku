@@ -97,7 +97,8 @@ export default function DocDetail({
   const [data, setData] = useState<any>(null);
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState('');
-  const [itemOk, setItemOk] = useState<Record<string, boolean>>({});
+  // Verifikasi item Kepala Bengkel: 'ok' = dicentang, 'del' = dihapus dari pengajuan, kosong = belum dicentang
+  const [itemDec, setItemDec] = useState<Record<string, 'ok' | 'del'>>({});
   const [replacement, setReplacement] = useState('');
   const [waOpen, setWaOpen] = useState(false);
   const [wa, setWa] = useState({ to: '', message: '' });
@@ -132,7 +133,7 @@ export default function DocDetail({
       .get(`/tx/${mod.key}/${id}`)
       .then((r) => {
         setData(r.data);
-        setItemOk(Object.fromEntries(r.data.items.map((it: any) => [it.id, !!it.is_approved])));
+        setItemDec({}); // default: semua item belum dicentang
         setNotes('');
       })
       .catch((e) => {
@@ -178,6 +179,37 @@ export default function DocDetail({
   const curIdx = data ? data.steps.findIndex((s: any) => s.status === doc.status) : -1;
   const isParallel = doc?.status === PARALLEL_STATUS;
   const approvals: string[] = doc?.parallel_approvals || [];
+  const verifying = !!(p.itemVerification && mod.itemFields);
+  const items: any[] = data?.items || [];
+  const pendingItems = verifying ? items.filter((it) => !itemDec[it.id]) : [];
+  const keptItems = verifying ? items.filter((it) => itemDec[it.id] !== 'del') : [];
+  // Saat verifikasi, total & turunannya dihitung ulang langsung (item yang dihapus tidak dihitung)
+  let shown: any = doc;
+  if (doc && verifying && mod.compute) {
+    shown = { ...doc };
+    mod.compute(shown, items.map((it) => ({ ...it, is_approved: itemDec[it.id] === 'del' ? 0 : 1 })));
+  }
+
+  const approve = () => {
+    if (!verifying) return act('approve');
+    if (pendingItems.length) {
+      toast.error(`Masih ada ${pendingItems.length} item yang belum dicentang. Centang semua item atau hapus item yang tidak disetujui.`);
+      return;
+    }
+    if (!keptItems.length) {
+      toast.error('Minimal satu item harus disetujui');
+      return;
+    }
+    act('approve', { item_approvals: Object.fromEntries(items.map((it) => [it.id, itemDec[it.id] === 'ok'])) });
+  };
+  const setDec = (id: any, v: 'ok' | 'del' | undefined) =>
+    setItemDec((cur) => {
+      const next = { ...cur };
+      if (v) next[id] = v;
+      else delete next[id];
+      return next;
+    });
+  const allChecked = verifying && items.length > 0 && keptItems.length > 0 && keptItems.every((it) => itemDec[it.id] === 'ok');
 
   const actionBar = data ? (
       <>
@@ -233,7 +265,7 @@ export default function DocDetail({
                 <RotateCcw className="h-4 w-4" /> Revisi
               </Button>
             )}
-            <Button variant="success" loading={busy === 'approve'} onClick={() => act('approve', p.itemVerification ? { item_approvals: itemOk } : {})}>
+            <Button variant="success" loading={busy === 'approve'} onClick={approve}>
               <Check className="h-4 w-4" /> Setujui{p.approveAs?.length && isParallel ? ` sbg ${p.approveAs.join(' & ')}` : ''}
             </Button>
           </>
@@ -321,7 +353,7 @@ export default function DocDetail({
                       '-'
                     )
                   ) : (
-                    <LookupCell f={f} v={doc[f.name]} />
+                    <LookupCell f={f} v={shown[f.name]} />
                   )}
                 </div>
               </div>
@@ -332,38 +364,92 @@ export default function DocDetail({
             <div>
               <h4 className="mb-2 font-semibold">
                 {mod.itemTitle}
-                {p.itemVerification && <span className="ml-2 text-xs font-normal text-amber-600">Centang item yang disetujui (verifikasi per baris)</span>}
+                {verifying && <span className="ml-2 text-xs font-normal text-amber-600">Centang setiap item yang disetujui, atau hapus item yang tidak disetujui</span>}
               </h4>
+              {verifying && (
+                <div
+                  className={cn(
+                    'mb-2 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-xs',
+                    pendingItems.length ? 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300' : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300',
+                  )}
+                >
+                  {pendingItems.length ? <Clock className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                  <span>
+                    {items.length - pendingItems.length - (items.length - keptItems.length)} dari {keptItems.length} item dicentang
+                    {items.length - keptItems.length > 0 && ` • ${items.length - keptItems.length} item dihapus`}
+                    {pendingItems.length > 0 && ' • semua item wajib dicentang sebelum disetujui'}
+                  </span>
+                </div>
+              )}
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
                 <table className="tbl">
                   <thead>
                     <tr>
-                      <th>{p.itemVerification ? 'Setuju' : '#'}</th>
-                      {mod.itemFields.filter((f) => f.name !== 'kategori_id' || true).map((f) => <th key={f.name}>{f.label}</th>)}
+                      <th>
+                        {verifying ? (
+                          <label className="flex items-center gap-1.5" title="Centang semua item">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 accent-emerald-600"
+                              checked={allChecked}
+                              onChange={(e) => setItemDec((cur) => Object.fromEntries(items.map((it) => [it.id, cur[it.id] === 'del' ? 'del' : e.target.checked ? 'ok' : undefined]).filter(([, v]) => v)))}
+                            />
+                            Setuju
+                          </label>
+                        ) : (
+                          '#'
+                        )}
+                      </th>
+                      {mod.itemFields.map((f) => <th key={f.name}>{f.label}</th>)}
+                      {verifying && <th className="text-center">Aksi</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {data.items.map((it: any, idx: number) => (
-                      <tr key={it.id} className={cn(!it.is_approved && !p.itemVerification && 'line-through opacity-50')}>
-                        <td>
-                          {p.itemVerification ? (
-                            <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={!!itemOk[it.id]} onChange={(e) => setItemOk({ ...itemOk, [it.id]: e.target.checked })} />
-                          ) : (
-                            idx + 1
-                          )}
-                        </td>
-                        {mod.itemFields!.map((f) => (
-                          <td key={f.name} className={['money', 'number', 'percent'].includes(f.type) ? 'whitespace-nowrap text-right' : ''}>
-                            <LookupCell f={f} v={it[f.name]} />
+                    {items.map((it: any, idx: number) => {
+                      const dec = itemDec[it.id];
+                      const struck = verifying ? dec === 'del' : !it.is_approved;
+                      return (
+                        <tr key={it.id} className={cn(verifying && !dec && 'bg-amber-50/60 dark:bg-amber-900/10', verifying && dec === 'ok' && 'bg-emerald-50/50 dark:bg-emerald-900/10')}>
+                          <td className={cn(struck && 'line-through opacity-50')}>
+                            {verifying ? (
+                              dec === 'del' ? (
+                                <span className="text-xs font-semibold text-red-600 no-underline">Dihapus</span>
+                              ) : (
+                                <label className="flex items-center gap-1.5">
+                                  <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={dec === 'ok'} onChange={(e) => setDec(it.id, e.target.checked ? 'ok' : undefined)} />
+                                  <span className="text-xs text-slate-500">{idx + 1}</span>
+                                </label>
+                              )
+                            ) : (
+                              idx + 1
+                            )}
                           </td>
-                        ))}
-                      </tr>
-                    ))}
+                          {mod.itemFields!.map((f) => (
+                            <td key={f.name} className={cn(['money', 'number', 'percent'].includes(f.type) && 'whitespace-nowrap text-right', struck && 'line-through opacity-50')}>
+                              <LookupCell f={f} v={it[f.name]} />
+                            </td>
+                          ))}
+                          {verifying && (
+                            <td className="text-center">
+                              {dec === 'del' ? (
+                                <Button variant="ghost" className="!px-2 !py-1 text-xs" onClick={() => setDec(it.id, undefined)}>
+                                  <Undo2 className="h-3.5 w-3.5" /> Batal
+                                </Button>
+                              ) : (
+                                <Button variant="ghost" className="!px-2 !py-1 text-xs text-red-600" onClick={() => setDec(it.id, 'del')} title="Hapus item dari pengajuan (tidak dihitung ke total)">
+                                  <Trash2 className="h-3.5 w-3.5" /> Hapus
+                                </Button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
               <div className="mt-2 text-right text-sm">
-                Total disetujui: <b className="text-base">{formatCurrency(doc[mod.totalField])}</b>
+                {verifying ? 'Total setelah verifikasi' : 'Total disetujui'}: <b className="text-base">{formatCurrency(shown[mod.totalField])}</b>
               </div>
             </div>
           )}
