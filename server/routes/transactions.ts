@@ -223,8 +223,16 @@ function submitPlan(m: ModuleDef, adhActive: boolean, user: AuthUser) {
   return { first, status: first, autoKabeng: false };
 }
 
-async function afterSubmit(m: ModuleDef, docId: number, user: AuthUser, from: string | null, plan: ReturnType<typeof submitPlan>) {
-  await log(m, docId, user, 'SUBMIT', from, plan.first);
+async function afterSubmit(
+  m: ModuleDef,
+  docId: number,
+  user: AuthUser,
+  from: string | null,
+  plan: ReturnType<typeof submitPlan>,
+  action: 'SUBMIT' | 'RESUBMIT' = 'SUBMIT',
+  notes?: string,
+) {
+  await log(m, docId, user, action, from, plan.first, notes);
   if (plan.autoKabeng) {
     await log(m, docId, user, 'APPROVE', plan.first, plan.status, 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel');
     if (plan.status === 'FINISH') await exec(`UPDATE ${m.table} SET finished_at = NOW() WHERE id = ?`, [docId]);
@@ -538,7 +546,8 @@ router.get(
     );
     const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
     const step = findStep(m, doc.status);
-    const lastAction = logs.filter((l) => l.action !== 'ROLLBACK').at(-1);
+    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT'].includes(l.action)).at(-1);
+    const mode = await editMode(m, doc, user);
     const daysSince = lastAction ? (Date.now() - new Date(lastAction.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000 : 999;
     res.json({
       doc,
@@ -547,7 +556,8 @@ router.get(
       submitter,
       steps: activeSteps(m, !!doc.adh_approval_active),
       permissions: {
-        canEdit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
+        canEdit: !!mode,
+        editMode: mode,
         canSubmit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
         canApprove: canActOnStep(m, doc, user, { allowSuperAdmin: true }),
         approveAs: actionableSteps(m, doc, user, { allowSuperAdmin: true }).map((s) => s.label),
@@ -629,26 +639,106 @@ router.post(
   }),
 );
 
-// ------------------------------------------------------------------ update (draft)
+// ------------------------------------------------------------------ hak ubah pengajuan
+/**
+ * Apakah Kepala Bengkel sudah menandatangani (menyetujui) pengajuan sejak terakhir dikirim.
+ * Dipakai untuk pengajuan DITOLAK: bila ditolak Kabeng (belum ditandatangani), pengaju masih boleh mengedit & mengirim ulang.
+ */
+async function kabengSigned(m: ModuleDef, doc: any) {
+  const first = activeSteps(m, !!doc.adh_approval_active)[0]?.status;
+  if (doc.status === 'DRAFT' || doc.status === first) return false;
+  if (doc.status !== 'REJECTED') return true;
+  const logs = await q<any>('SELECT action, status_from FROM approval_logs WHERE module = ? AND doc_id = ? ORDER BY id', [m.key, doc.id]);
+  let lastSubmit = -1;
+  logs.forEach((l, i) => {
+    if (l.action === 'SUBMIT' || l.action === 'RESUBMIT') lastSubmit = i;
+  });
+  return logs.slice(lastSubmit + 1).some((l) => l.action === 'APPROVE' && l.status_from === first);
+}
+
+/**
+ * Mode ubah pengajuan untuk user ini:
+ * - `draft`      : draft milik sendiri (alur lama).
+ * - `resubmit`   : pengaju / Admin Cabang cabang tsb, selama belum ditandatangani Kepala Bengkel
+ *                  (Menunggu Kabeng, atau Ditolak oleh Kabeng). Simpan = kirim ulang ke Kabeng.
+ * - `superadmin` : Super Admin, status apa pun. Status & riwayat approval tidak berubah, perubahan dicatat di riwayat.
+ */
+async function editMode(m: ModuleDef, doc: any, user: AuthUser): Promise<'draft' | 'resubmit' | 'superadmin' | null> {
+  if (doc.status === 'DRAFT') return doc.submitted_by === user.id || user.role === 'SUPER_ADMIN' ? 'draft' : null;
+  if (user.role === 'SUPER_ADMIN') return 'superadmin';
+  const owner =
+    doc.submitted_by === user.id || (user.role === 'ADMIN_CABANG' && user.cabang_ids.includes(Number(doc.cabang_id)));
+  if (!owner) return null;
+  const first = activeSteps(m, !!doc.adh_approval_active)[0]?.status;
+  if (doc.status !== first && doc.status !== 'REJECTED') return null;
+  return (await kabengSigned(m, doc)) ? null : 'resubmit';
+}
+
+const fmtVal = (v: unknown) => (v === null || v === undefined || v === '' ? '-' : String(v).length > 40 ? String(v).slice(0, 40) + '…' : String(v));
+
+/** Ringkasan perubahan untuk riwayat (field header + jumlah baris item + total). */
+function changeSummary(m: ModuleDef, before: any, beforeItems: any[], header: Record<string, any>, items: Record<string, any>[]) {
+  const out: string[] = [];
+  for (const f of m.headerFields) {
+    if (f.computed || f.type === 'file' || !(f.name in header)) continue;
+    const a = before[f.name] instanceof Date ? before[f.name].toISOString().slice(0, 10) : before[f.name];
+    const b = header[f.name];
+    const same = ['number', 'money', 'percent'].includes(f.type) ? Number(a || 0) === Number(b || 0) : String(a ?? '').slice(0, f.type === 'date' ? 10 : undefined) === String(b ?? '');
+    if (!same) out.push(`${f.label}: ${fmtVal(a)} → ${fmtVal(b)}`);
+  }
+  if (m.itemFields) {
+    if (beforeItems.length !== items.length) out.push(`Jumlah item: ${beforeItems.length} → ${items.length}`);
+    else {
+      const key = (it: any) => JSON.stringify(m.itemFields!.map((f) => (['number', 'money', 'percent'].includes(f.type) ? Number(it[f.name] || 0) : String(it[f.name] ?? ''))));
+      const n = items.filter((it, i) => key(it) !== key(beforeItems[i])).length;
+      if (n) out.push(`${n} baris item diubah`);
+    }
+  }
+  if (Number(before[m.totalField] || 0) !== Number(header[m.totalField] || 0))
+    out.push(`Total: ${rupiah(before[m.totalField])} → ${rupiah(header[m.totalField])}`);
+  return out;
+}
+
+// ------------------------------------------------------------------ update (draft / kirim ulang / koreksi Super Admin)
 router.put(
   '/:module/:id',
   ah(async (req, res) => {
     const m = getModule(req.params.module);
     const user = req.user!;
+    assertModuleAccess(m, user);
     const doc = await loadDoc(m, Number(req.params.id));
-    if (doc.status !== 'DRAFT') throw new HttpError(400, 'Hanya dokumen DRAFT yang dapat diubah');
-    if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
+    const mode = await editMode(m, doc, user);
+    if (!mode) {
+      if (doc.status === 'DRAFT') throw new HttpError(403, 'Bukan dokumen Anda');
+      throw new HttpError(400, 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak dapat diubah lagi');
+    }
+    const note = String(req.body?.edit_notes || '').trim();
+    if (mode === 'superadmin' && !note) throw new HttpError(400, 'Alasan perubahan wajib diisi', { code: 'EDIT_NOTES' });
     const { header, items } = await sanitize(m, req.body);
-    if (m.key === 'mediator') await mediatorGuard(header, items, Number(doc.cabang_id), doc.id, false);
-    const cols = Object.keys(header);
+    const beforeItems = mode === 'superadmin' ? await currentItems(m, doc.id) : [];
+    // Kirim ulang: semua item kembali menunggu verifikasi Kabeng. Koreksi Super Admin: status item
+    // (disetujui / ditolak approver) dipertahankan dan total dihitung ulang dari item yang disetujui.
+    if (mode === 'resubmit' && m.itemFields) {
+      items.forEach((it) => (it.is_approved = 1));
+      m.compute?.(header, items);
+    }
+    if (mode !== 'draft') validate(m, { ...doc, ...header }, items);
+    if (m.key === 'mediator') await mediatorGuard(header, items, Number(doc.cabang_id), doc.id, mode === 'resubmit');
+    if (m.key === 'cancel_invoice' && mode !== 'draft') await cancelInvoiceDuplicate({ ...doc, ...header }, doc.id);
+    const plan = mode === 'resubmit' ? submitPlan(m, !!doc.adh_approval_active, user) : null;
+    const extra: Record<string, any> = {};
+    if (plan) Object.assign(extra, { status: plan.status, submitted_at: new Date(), rejection_reason: null, revision_notes: null, parallel_approvals: '[]', last_action_at: new Date() });
+    if (mode === 'superadmin') extra.last_action_at = new Date();
+    const row = { ...header, ...extra };
+    const cols = Object.keys(row);
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
+      // Kunci baris: pastikan status belum berubah (mis. Kabeng menyetujui bersamaan)
+      const [cur]: any = await conn.query(`SELECT status FROM ${m.table} WHERE id = ? FOR UPDATE`, [doc.id]);
+      if (cur[0]?.status !== doc.status) throw new HttpError(409, 'Status pengajuan baru saja berubah, silakan muat ulang');
       if (cols.length)
-        await conn.query(`UPDATE ${m.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [
-          ...cols.map((c) => header[c]),
-          doc.id,
-        ]);
+        await conn.query(`UPDATE ${m.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), doc.id]);
       await writeItems(conn, m, doc.id, items);
       await conn.commit();
     } catch (e) {
@@ -657,7 +747,15 @@ router.put(
     } finally {
       conn.release();
     }
-    res.json({ ok: true });
+    if (plan) {
+      await afterSubmit(m, doc.id, user, doc.status, plan, 'RESUBMIT', note || undefined);
+      return res.json({ ok: true, mode, status: plan.status });
+    }
+    if (mode === 'superadmin') {
+      const changes = changeSummary(m, doc, beforeItems, header, items);
+      await log(m, doc.id, user, 'EDIT', doc.status, doc.status, [note, ...changes].join('\n'));
+    }
+    res.json({ ok: true, mode, status: doc.status });
   }),
 );
 
@@ -866,7 +964,7 @@ router.post(
     }
 
     const last = await one<any>(
-      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action <> 'ROLLBACK' AND status_to = ? ORDER BY id DESC LIMIT 1",
+      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT') AND status_to = ? ORDER BY id DESC LIMIT 1",
       [m.key, doc.id, doc.status],
     );
     if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
