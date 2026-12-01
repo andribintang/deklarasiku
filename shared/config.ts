@@ -584,6 +584,43 @@ export function actionableSteps(
   return [step];
 }
 
+/** Nama approver yang ditampilkan untuk role pada tahap paralel (mis. tombol "Setujui sbg ..."). */
+const APPROVER_LABEL: Partial<Record<Role, string>> = { SERVICE_MANAGER: 'Service Manager', ADH: 'ADH' };
+export const approverLabel = (r: Role) => APPROVER_LABEL[r] || ROLE_LABELS[r] || r;
+
+/**
+ * Label "Setujui sebagai ..." untuk user yang login: selalu role user itu sendiri, bukan nama tahap.
+ * Tahap `parallel` (mis. Koordinator HO + Service Manager) disetujui per role, dan tahap dengan beberapa role
+ * (mis. HO di Cancel Invoice) cukup disetujui salah satu role, jadi menampilkan gabungan nama role menyesatkan.
+ * Super Admin menyetujui seluruh tahap sekaligus, jadi label tahap tetap utuh.
+ */
+export function approveAsLabels(
+  mod: ModuleDef,
+  doc: DocLike,
+  user: { role: Role; cabang_ids: (number | string)[] },
+  opts: { allowSuperAdmin?: boolean } = {},
+): string[] {
+  const steps = actionableSteps(mod, doc, user, opts);
+  if (!steps.length) return [];
+  if (user.role !== 'SUPER_ADMIN') return [approverLabel(user.role)];
+  return [...new Set(steps.map((s) => s.label))];
+}
+
+/** Approver yang masih ditunggu. Tahap `parallel` dirinci per role yang belum menyetujui. */
+export function waitingLabels(mod: ModuleDef, doc: DocLike): string[] {
+  if (doc.status !== PARALLEL_STATUS) {
+    const s = findStep(mod, doc.status);
+    return s ? [s.label] : [];
+  }
+  const approvals = doc.parallel_approvals || [];
+  const out: string[] = [];
+  for (const s of pendingSteps(mod, doc)) {
+    if (!s.parallel) out.push(s.label);
+    else for (const r of s.roles) if (!approvals.includes(`${s.status}:${r}`)) out.push(approverLabel(r));
+  }
+  return out;
+}
+
 /** Apakah user dengan role & cabang ini wajib bertindak atas dokumen. */
 export function canActOnStep(
   mod: ModuleDef,

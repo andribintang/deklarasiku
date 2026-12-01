@@ -5,6 +5,8 @@ import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.
 import { exec, one, parseJson, pool, q } from '../db.js';
 import {
   actionableSteps,
+  approveAsLabels,
+  approverLabel,
   activeSteps,
   canActOnStep,
   findStep,
@@ -18,6 +20,7 @@ import {
   pendingSteps,
   statusesForRole,
   stepTokens,
+  waitingLabels,
   type FlowStep,
   type Role,
   ROLE_LABELS,
@@ -564,7 +567,7 @@ router.get(
         editMode: mode,
         canSubmit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
         canApprove: canActOnStep(m, doc, user, { allowSuperAdmin: true }),
-        approveAs: actionableSteps(m, doc, user, { allowSuperAdmin: true }).map((s) => s.label),
+        approveAs: approveAsLabels(m, doc, user, { allowSuperAdmin: true }),
         itemVerification: !!step?.itemVerification && canActOnStep(m, doc, user, { allowSuperAdmin: true }),
         canRollback:
           user.role === 'SUPER_ADMIN' && doc.status !== 'DRAFT' && logs.length > 1 && daysSince <= ROLLBACK_MAX_DAYS,
@@ -816,6 +819,7 @@ router.post(
       const conn = await pool.getConnection();
       let to = PARALLEL_STATUS;
       let remaining: FlowStep[] = [];
+      let approvals: string[] = [];
       try {
         await conn.beginTransaction();
         const [rows]: any = await conn.query(`SELECT status, parallel_approvals FROM ${m.table} WHERE id = ? FOR UPDATE`, [doc.id]);
@@ -830,7 +834,7 @@ router.post(
           if (user.role === 'SUPER_ADMIN' || !s.parallel) stepTokens(s).forEach((t) => done.add(t));
           else done.add(`${s.status}:${user.role}`);
         }
-        const approvals = [...done];
+        approvals = [...done];
         remaining = pendingSteps(m, { ...doc, parallel_approvals: approvals });
         to = remaining.length ? PARALLEL_STATUS : 'FINISH';
         await conn.query(`UPDATE ${m.table} SET status = ?, parallel_approvals = ?, finished_at = ?, last_action_at = NOW() WHERE id = ?`, [
@@ -851,7 +855,7 @@ router.post(
         const fresh = await loadDoc(m, doc.id);
         await sendTrigger(m.triggers.finish, notifyData(m, fresh, user, notes), notifyOpts(m, fresh));
       }
-      return res.json({ ok: true, status: to, waiting: remaining.map((s) => s.label) });
+      return res.json({ ok: true, status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) });
     }
 
     // Tahap Kepala Bengkel (berjenjang)
@@ -895,7 +899,7 @@ router.post(
     else if (step.trigger && step.status === first?.status)
       // Semua approver paralel diberi tahu sekaligus
       await sendTrigger(step.trigger, data, { ...notifyOpts(m, fresh), roles: approverRoles(remaining) });
-    res.json({ ok: true, status: to, waiting: remaining.map((s) => s.label) });
+    res.json({ ok: true, status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) });
   }),
 );
 
@@ -950,12 +954,13 @@ router.post(
       for (const l of logs) {
         const step = findStep(m, l.status_from);
         if (!step || step.status === first) continue;
-        const tokens = step.parallel && l.role !== 'SUPER_ADMIN' ? [`${step.status}:${l.role}`] : stepTokens(step);
+        const own = step.parallel && l.role !== 'SUPER_ADMIN';
+        const tokens = own ? [`${step.status}:${l.role}`] : stepTokens(step);
         if (!tokens.some((t) => done.has(t))) continue;
         if (ageOf(l) > ROLLBACK_MAX_DAYS) throw tooOld();
         tokens.forEach((t) => done.delete(t));
         await setStatus(m, doc.id, { status: PARALLEL_STATUS, parallel_approvals: JSON.stringify([...done]), finished_at: null });
-        await log(m, doc.id, user, 'ROLLBACK', doc.status, PARALLEL_STATUS, req.body?.notes || `Batal persetujuan ${step.label}`);
+        await log(m, doc.id, user, 'ROLLBACK', doc.status, PARALLEL_STATUS, req.body?.notes || `Batal persetujuan ${own ? approverLabel(l.role) : step.label}`);
         return res.json({ ok: true, status: PARALLEL_STATUS });
       }
       if (doc.status === PARALLEL_STATUS && first) {
