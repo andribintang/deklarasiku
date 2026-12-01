@@ -149,9 +149,8 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   },
   cancel_invoice: {
     sections: [
-      { key: 'inv', title: 'Data Invoice', desc: 'Invoice yang akan dibatalkan', fields: ['__cabang', 'tanggal_invoice', 'no_work_order', 'no_invoice', 'no_invoice_2', 'amount'] },
-      { key: 'cust', title: 'Konsumen & Kendaraan', desc: 'Identitas konsumen dan unit', fields: ['nama_konsumen', 'no_hp_konsumen', 'no_polisi', 'no_mesin', 'nama_mekanik'] },
-      { key: 'why', title: 'Alasan & Lampiran', desc: 'Alasan pembatalan dan bukti pendukung', fields: ['alasan_cancel', 'attachment_url'] },
+      { key: 'inv', title: 'Data Invoice', desc: 'Invoice yang akan dibatalkan', fields: ['__cabang', 'tanggal_invoice', 'no_work_order', 'amount', 'no_invoice', 'no_invoice_2'], half: true },
+      { key: 'cust', title: 'Konsumen & Kendaraan', desc: 'Identitas konsumen, unit, dan alasan pembatalan', fields: ['nama_konsumen', 'no_polisi', 'alasan_cancel'], half: true },
     ],
     itemMode: 'table',
   },

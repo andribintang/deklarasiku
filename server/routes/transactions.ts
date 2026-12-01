@@ -309,6 +309,55 @@ async function cancelInvoiceGuard(user: AuthUser) {
     );
 }
 
+const invNo = (v: unknown) => String(v ?? '').trim().toUpperCase();
+
+/**
+ * Nomor invoice yang diajukan batal tidak boleh sudah ada di pengajuan Cancel Invoice lain
+ * yang masih berjalan / sudah disetujui (pengajuan DITOLAK atau dihapus diabaikan).
+ */
+async function cancelInvoiceDuplicate(header: Record<string, any>, excludeId: number) {
+  const nos = [invNo(header.no_invoice), invNo(header.no_invoice_2)].filter(Boolean);
+  if (nos.length === 2 && nos[0] === nos[1]) throw new HttpError(400, 'No. Invoice dan No. Invoice 2 tidak boleh sama');
+  if (!nos.length) return;
+  const ph = nos.map(() => '?').join(',');
+  const hit = await one<any>(
+    `SELECT t.no_pengajuan, t.status, UPPER(TRIM(t.no_invoice)) AS a, UPPER(TRIM(t.no_invoice_2)) AS b, c.name AS cabang_name
+     FROM cancel_invoices t LEFT JOIN cabang c ON c.id = t.cabang_id
+     WHERE t.deleted_at IS NULL AND t.status <> 'REJECTED' AND t.id <> ?
+       AND (UPPER(TRIM(t.no_invoice)) IN (${ph}) OR UPPER(TRIM(t.no_invoice_2)) IN (${ph})) LIMIT 1`,
+    [excludeId, ...nos, ...nos],
+  );
+  if (hit) {
+    const no = nos.find((x) => x === hit.a || x === hit.b) || nos[0];
+    throw new HttpError(
+      409,
+      `No. Invoice ${no} sudah pernah diajukan pembatalan (${hit.no_pengajuan}, ${hit.cabang_name || '-'}, status ${STATUS_LABELS[hit.status] || hit.status}).`,
+    );
+  }
+}
+
+/**
+ * Nomor invoice pengganti harus nomor baru: bukan nomor invoice yang dibatalkan (dokumen ini maupun
+ * pengajuan pembatalan lain yang tidak ditolak) dan belum dipakai sebagai pengganti di pengajuan lain.
+ */
+async function replacementGuard(doc: any, no: string) {
+  if ([invNo(doc.no_invoice), invNo(doc.no_invoice_2)].includes(no))
+    throw new HttpError(400, `No. Invoice ${no} adalah invoice yang dibatalkan, isi dengan nomor invoice baru`);
+  const cancelled = await one<any>(
+    `SELECT no_pengajuan FROM cancel_invoices WHERE deleted_at IS NULL AND status <> 'REJECTED' AND id <> ?
+       AND (UPPER(TRIM(no_invoice)) = ? OR UPPER(TRIM(no_invoice_2)) = ?) LIMIT 1`,
+    [doc.id, no, no],
+  );
+  if (cancelled)
+    throw new HttpError(409, `No. Invoice ${no} sudah diajukan pembatalan (${cancelled.no_pengajuan}), tidak bisa dipakai sebagai invoice pengganti`);
+  const used = await one<any>(
+    `SELECT no_pengajuan, no_invoice FROM cancel_invoices WHERE deleted_at IS NULL AND id <> ? AND UPPER(TRIM(no_invoice_pengganti)) = ? LIMIT 1`,
+    [doc.id, no],
+  );
+  if (used)
+    throw new HttpError(409, `No. Invoice ${no} sudah dipakai sebagai invoice pengganti di ${used.no_pengajuan} (invoice ${used.no_invoice})`);
+}
+
 // ------------------------------------------------------------------ badges & approval center
 export async function actionRequired(user: AuthUser, m: ModuleDef) {
   if (m.deniedRoles?.includes(user.role)) return [];
@@ -538,6 +587,7 @@ router.post(
     const submitNow = m.noDraft || !!req.body?.submit;
     if (m.key === 'mediator') await mediatorGuard(header, items, cabangId, 0, submitNow);
     if (submitNow) validate(m, header, items);
+    if (m.key === 'cancel_invoice') await cancelInvoiceDuplicate(header, 0);
     header[m.numberField] = await docNumber(m, cabang.code);
     const plan = submitPlan(m, !!cabang.adh_approval_active, user);
     const status = submitNow ? plan.status : 'DRAFT';
@@ -861,6 +911,7 @@ router.post(
       throw new HttpError(403, 'Tidak berhak');
     const no = String(req.body?.no_invoice_pengganti || '').trim().toUpperCase();
     if (!no) throw new HttpError(400, 'Nomor invoice pengganti wajib diisi');
+    if (no !== invNo(doc.no_invoice_pengganti)) await replacementGuard(doc, no);
     await exec(
       'UPDATE cancel_invoices SET no_invoice_pengganti = ?, no_invoice_pengganti_at = NOW(), no_invoice_pengganti_by = ? WHERE id = ?',
       [no, user.display_name, doc.id],
