@@ -10,6 +10,8 @@ import { refreshBadges } from './Shell';
 const ACTION_LABEL: Record<string, string> = {
   CREATE: 'Membuat draft',
   SUBMIT: 'Mengajukan',
+  RESUBMIT: 'Mengubah & mengirim ulang',
+  EDIT: 'Mengoreksi data (Super Admin)',
   APPROVE: 'Menyetujui',
   REJECT: 'Menolak',
   REVISION: 'Meminta revisi',
@@ -233,8 +235,19 @@ export default function DocDetail({
           </Button>
         )}
         {p.canEdit && (
-          <Button variant="secondary" onClick={() => onEdit(doc.id)}>
-            <Pencil className="h-4 w-4" /> Ubah
+          <Button
+            variant="secondary"
+            onClick={() => onEdit(doc.id)}
+            title={
+              p.editMode === 'resubmit'
+                ? 'Belum ditandatangani Kepala Bengkel: ubah lalu kirim ulang'
+                : p.editMode === 'superadmin' && doc.status !== 'DRAFT'
+                  ? 'Koreksi Super Admin: status & persetujuan tetap, perubahan dicatat'
+                  : undefined
+            }
+          >
+            <Pencil className="h-4 w-4" />{' '}
+            {p.editMode === 'resubmit' ? 'Ubah & Kirim Ulang' : p.editMode === 'superadmin' && doc.status !== 'DRAFT' ? 'Koreksi Data' : 'Ubah'}
           </Button>
         )}
         {p.canSubmit && (
@@ -450,7 +463,7 @@ export default function DocDetail({
                   <b>{l.user_name}</b> <span className="text-slate-500">({ROLE_LABELS[l.role as keyof typeof ROLE_LABELS] || l.role})</span> — {ACTION_LABEL[l.action] || l.action}
                   {l.status_to && l.status_from !== l.status_to && <> → <StatusBadge status={l.status_to} /></>}
                   <span className="ml-2 text-xs text-slate-400">{formatDate(l.created_at, true)}</span>
-                  {l.notes && <div className="text-xs italic text-slate-500">“{l.notes}”</div>}
+                  {l.notes && <div className="whitespace-pre-line text-xs italic text-slate-500">“{l.notes}”</div>}
                 </li>
               ))}
             </ol>

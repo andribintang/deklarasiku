@@ -19,13 +19,15 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Send,
+  ShieldAlert,
   Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber, today } from '../lib/utils';
-import { activeSteps, fileUrls, isBranchRole, MODULES, type Field, type ModuleKey } from '../../shared/config';
+import { activeSteps, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import { FieldInput } from '../components/FieldInput';
@@ -70,6 +72,12 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [restored, setRestored] = useState(false);
   const [dups, setDups] = useState<any[]>([]);
   const [docNumber, setDocNumber] = useState('');
+  /** draft = draft biasa; resubmit = ubah & kirim ulang (belum ditandatangani Kabeng); superadmin = koreksi Super Admin */
+  const [editMode, setEditMode] = useState<'draft' | 'resubmit' | 'superadmin' | null>(null);
+  const [docStatus, setDocStatus] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [noteErr, setNoteErr] = useState(false);
+  const liveEdit = editMode === 'resubmit' || editMode === 'superadmin';
   // Fee Mediator
   const isMed = moduleKey === 'mediator';
   const [mediators, setMediators] = useState<Row[]>([]);
@@ -114,11 +122,18 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         .get(`/tx/${moduleKey}/${editId}`)
         .then((r) => {
           const d = r.data.doc;
-          if (d.status !== 'DRAFT') {
-            toast.error('Dokumen ini sudah diajukan dan tidak bisa diubah');
+          const mode = r.data.permissions?.editMode || null;
+          if (!mode) {
+            toast.error(
+              d.status === 'DRAFT'
+                ? 'Anda tidak berhak mengubah dokumen ini'
+                : 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak bisa diubah lagi',
+            );
             navigate(`${mod.path}?id=${editId}`, { replace: true });
             return;
           }
+          setEditMode(mode);
+          setDocStatus(d.status);
           setDocNumber(d[mod.numberField] || '');
           if (!(local && local.at && new Date(local.at) > new Date(String(d.updated_at || 0).replace(' ', 'T')) && applyLocal())) {
             setHeader(d);
@@ -398,7 +413,13 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
 
   const save = async (submit: boolean) => {
     if (busy) return;
-    if (isMed && !(await mediatorPreflight(submit))) return;
+    if (isMed && !(await mediatorPreflight(submit && editMode !== 'superadmin'))) return;
+    if (editMode === 'superadmin' && !editNote.trim()) {
+      setNoteErr(true);
+      toast.error('Isi alasan perubahan terlebih dahulu');
+      setTimeout(() => document.getElementById('edit-note')?.focus(), 60);
+      return;
+    }
     if (submit && errCount) {
       setTried(true);
       toast.error(`Masih ada ${errCount} isian yang perlu dilengkapi`);
@@ -419,11 +440,11 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           return;
         }
       }
-      const payload = { cabang_id: cabangId, header, items, submit };
+      const payload = { cabang_id: cabangId, header, items, submit, edit_notes: editNote };
       let id = editId || 0;
       if (editId) {
         await api.put(`/tx/${moduleKey}/${editId}`, payload);
-        if (submit) await api.post(`/tx/${moduleKey}/${editId}/submit`);
+        if (submit && !liveEdit) await api.post(`/tx/${moduleKey}/${editId}/submit`);
       } else {
         const r = await api.post(`/tx/${moduleKey}`, payload);
         id = r.data.id;
@@ -434,8 +455,16 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         /* abaikan */
       }
       setDirty(false);
-      if (submit) confetti();
-      toast.success(submit ? 'Pengajuan berhasil dikirim' : 'Draft tersimpan');
+      if (submit && editMode !== 'superadmin') confetti();
+      toast.success(
+        editMode === 'superadmin'
+          ? 'Perubahan tersimpan dan tercatat di riwayat'
+          : editMode === 'resubmit'
+            ? 'Pengajuan berhasil dikirim ulang ke Kepala Bengkel'
+            : submit
+              ? 'Pengajuan berhasil dikirim'
+              : 'Draft tersimpan',
+      );
       refreshBadges();
       navigate(`${mod.path}?id=${id}`, { replace: true });
     } catch (e: any) {
@@ -457,12 +486,12 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     const h = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (!mod.noDraft) saveRef.current(false);
+        if (!mod.noDraft && !liveEdit) saveRef.current(false);
       }
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [mod.noDraft]);
+  }, [mod.noDraft, liveEdit]);
 
   const leave = () => {
     if (dirty && !confirm('Perubahan yang belum disimpan ke server akan tetap tersimpan sementara di browser ini. Keluar dari halaman?')) return;
@@ -801,7 +830,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           Batal
         </button>
       )}
-      {!mod.noDraft && (
+      {!mod.noDraft && !liveEdit && (
         <button
           type="button"
           onClick={() => save(false)}
@@ -819,7 +848,19 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800 disabled:opacity-60"
       >
         {busy === 'submit' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-        Ajukan <ArrowRight className="h-4 w-4" />
+        {editMode === 'superadmin' ? (
+          <>
+            <Save className="h-4 w-4" /> Simpan Perubahan
+          </>
+        ) : editMode === 'resubmit' ? (
+          <>
+            {mobile ? 'Kirim Ulang' : 'Simpan & Kirim Ulang'} <Send className="h-4 w-4" />
+          </>
+        ) : (
+          <>
+            Ajukan <ArrowRight className="h-4 w-4" />
+          </>
+        )}
       </button>
     </>
   );
@@ -833,7 +874,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             {mod.title}
           </Link>
           <span>/</span>
-          <span className="font-medium text-slate-700 dark:text-slate-300">{editId ? docNumber || 'Ubah Draft' : 'Pengajuan Baru'}</span>
+          <span className="font-medium text-slate-700 dark:text-slate-300">{editId ? docNumber || 'Ubah Pengajuan' : 'Pengajuan Baru'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" onClick={leave} aria-label="Kembali" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
@@ -845,7 +886,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             </h1>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-medium dark:bg-slate-800">
-                <span className="h-1.5 w-1.5 rounded-full bg-slate-400" /> {mod.noDraft ? 'Baru' : 'Draft'}
+                <span className={cn('h-1.5 w-1.5 rounded-full', liveEdit ? 'bg-amber-500' : 'bg-slate-400')} />{' '}
+                {liveEdit ? STATUS_LABELS[docStatus] || docStatus : mod.noDraft && !editId ? 'Baru' : 'Draft'}
               </span>
               {dirty && savedAt ? <span>Tersimpan sementara {savedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span> : <span className="hidden sm:inline">Belum ada perubahan</span>}
             </div>
@@ -863,6 +905,52 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           <button type="button" onClick={() => setRestored(false)} aria-label="Tutup" className="rounded p-1 hover:bg-sky-100 dark:hover:bg-sky-900/40">
             <X className="h-4 w-4" />
           </button>
+        </div>
+      )}
+      {liveEdit && (
+        <div
+          className={cn(
+            'mb-4 rounded-xl border px-4 py-3 text-sm',
+            editMode === 'superadmin'
+              ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-900/50 dark:bg-violet-900/20 dark:text-violet-100'
+              : 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900/50 dark:bg-sky-900/20 dark:text-sky-100',
+          )}
+        >
+          <div className="flex items-start gap-2">
+            {editMode === 'superadmin' ? <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> : <Send className="mt-0.5 h-4 w-4 shrink-0" />}
+            <div className="flex-1">
+              {editMode === 'superadmin' ? (
+                <>
+                  <b>Mode koreksi Super Admin.</b> Status <b>{STATUS_LABELS[docStatus] || docStatus}</b> dan persetujuan yang sudah ada tidak
+                  berubah. Item yang sudah ditolak approver tetap ditolak, total dihitung ulang, dan perubahan dicatat di riwayat persetujuan.
+                </>
+              ) : (
+                <>
+                  <b>Pengajuan belum ditandatangani Kepala Bengkel.</b> Setelah disimpan, pengajuan dikirim ulang ke Kepala Bengkel
+                  {docStatus === 'REJECTED' ? ' (status Ditolak kembali menjadi Menunggu Kabeng)' : ''} dan tercatat di riwayat.
+                </>
+              )}
+              <label htmlFor="edit-note" className="mt-2 block text-xs font-semibold">
+                Alasan perubahan {editMode === 'superadmin' ? <span className="text-red-600">*</span> : <span className="font-normal opacity-70">(opsional)</span>}
+              </label>
+              <input
+                id="edit-note"
+                className={cn('input mt-1 bg-white dark:bg-slate-900', noteErr && !editNote.trim() && 'border-red-400 ring-1 ring-red-300')}
+                placeholder={editMode === 'superadmin' ? 'mis. Koreksi nominal sesuai nota asli' : 'mis. Perbaikan nominal sesuai arahan Kabeng'}
+                value={editNote}
+                maxLength={300}
+                onChange={(e) => setEditNote(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+      {liveEdit && docStatus === 'REJECTED' && header.rejection_reason && (
+        <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <b>Alasan ditolak:</b> {header.rejection_reason}
+          </div>
         </div>
       )}
       {header.revision_notes && (
