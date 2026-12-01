@@ -137,6 +137,14 @@ export interface ModuleDef {
   headerFields: Field[];
   itemFields?: Field[];
   itemTitle?: string;
+  /** Role yang boleh membuat pengajuan baru (kosong = semua role yang bisa membuka modul) */
+  createRoles?: Role[];
+  /** 'random' = <PREFIX>-<KODE_CABANG>-<YYYYMMDD>-<4 digit acak>, unik di database */
+  numberFormat?: 'sequence' | 'random';
+  /** Pengajuan oleh Kabeng: tahap Kabeng tercatat disetujui otomatis */
+  kabengAutoApprove?: boolean;
+  /** Role tambahan yang menerima notifikasi in-app saat pengajuan dikirim */
+  notifyRolesOnSubmit?: Role[];
   /** Role yang tidak boleh membuka modul */
   deniedRoles?: Role[];
   /** Hitung ulang field otomatis */
@@ -322,7 +330,11 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     itemsTable: 'external_incentive_items',
     numberField: 'no_pengajuan',
     dateField: 'tanggal',
-    prefix: 'FMD',
+    prefix: 'INC',
+    numberFormat: 'random',
+    createRoles: ['ADMIN_CABANG', 'KABENG', 'SUPER_ADMIN'],
+    kabengAutoApprove: true,
+    notifyRolesOnSubmit: ['MANAGER', 'HO_ADMIN', 'KOORDINATOR_HO', 'SUPER_ADMIN'],
     steps: [
       kabeng('MEDIATOR_KABENG_APPROVE'),
       adh(),
@@ -334,36 +346,39 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     totalField: 'grand_total',
     headerFields: [
       { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
-      { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
-      { name: 'kategori_insentif_id', label: 'Kategori Insentif', type: 'lookup', lookup: 'incentive_categories', required: true },
-      { name: 'mediator_id', label: 'Mediator', type: 'lookup', lookup: 'mediators', required: true, fill: { nama_mediator: 'nama', bank_name: 'rekening_bank', bank_account_no: 'rekening_nomor', bank_account_name: 'rekening_nama', ktp_url: 'ktp_url' } },
+      { name: 'tanggal', label: 'Tanggal Pengajuan', type: 'date', required: true, list: true },
+      { name: 'mediator_id', label: 'Nama Mediator', type: 'lookup', lookup: 'mediators', required: true, fill: { nama_mediator: 'nama', bank_name: 'rekening_bank', bank_account_no: 'rekening_nomor', bank_account_name: 'rekening_nama', ktp_url: 'ktp_url' } },
       { name: 'nama_mediator', label: 'Nama Mediator', type: 'text', computed: true, list: true },
-      { name: 'nama_customer', label: 'Nama Customer / Instansi', type: 'text', required: true, list: true },
-      { name: 'alamat_instansi', label: 'Alamat Instansi', type: 'text' },
-      { name: 'lokasi_event', label: 'Lokasi Event', type: 'text' },
-      { name: 'fee_perunit', label: 'Fee per Unit', type: 'money', required: true },
+      { name: 'alamat_instansi', label: 'Alamat / Instansi', type: 'text', list: true, span: 2 },
+      { name: 'nama_customer', label: 'Nama Customer', type: 'text' },
+      { name: 'lokasi_event', label: 'Lokasi Event / Sumber', type: 'text', placeholder: 'Contoh: Pameran Mall / Showroom / Referensi Langsung' },
+      { name: 'kategori_insentif_id', label: 'Kategori Fee', type: 'lookup', lookup: 'incentive_categories', required: true },
+      { name: 'fee_perunit', label: 'Fee Per Unit (Rp)', type: 'money', required: true },
       { name: 'payment_method', label: 'Metode Pembayaran', type: 'select', options: ['TRANSFER', 'CASH'], default: 'TRANSFER', required: true },
-      { name: 'alasan_cash', label: 'Alasan Cash', type: 'text' },
-      { name: 'bank_name', label: 'Bank', type: 'text' },
-      { name: 'bank_account_no', label: 'No. Rekening', type: 'text' },
-      { name: 'bank_account_name', label: 'Atas Nama', type: 'text' },
-      { name: 'ktp_url', label: 'Foto KTP', type: 'file' },
-      { name: 'total_unit', label: 'Total Unit', type: 'number', computed: true, list: true },
-      { name: 'grand_total', label: 'Grand Total', type: 'money', computed: true, list: true },
+      { name: 'alasan_cash', label: 'Alasan Kenapa Cash', type: 'textarea' },
+      { name: 'bank_name', label: 'Nama Bank', type: 'text', uppercase: true },
+      { name: 'bank_account_no', label: 'Nomor Rekening', type: 'text' },
+      { name: 'bank_account_name', label: 'Nama Pemilik Rekening', type: 'text', uppercase: true },
+      { name: 'ktp_url', label: 'Foto KTP/SIM', type: 'file' },
+      { name: 'total_unit', label: 'Total Referensi (Unit)', type: 'number', computed: true, list: true },
+      { name: 'grand_total', label: 'Grand Total Fee', type: 'money', computed: true, list: true },
     ],
-    itemTitle: 'Daftar Unit / Invoice',
+    itemTitle: 'Rincian Unit Referensi',
     itemFields: [
       { name: 'plat_nomor', label: 'Plat Nomor', type: 'text', required: true, uppercase: true },
       { name: 'no_invoice', label: 'No. Invoice', type: 'text', required: true, uppercase: true },
-      { name: 'nominal_fee', label: 'Nominal Fee', type: 'money', required: true },
+      { name: 'nominal_fee', label: 'Nominal Fee', type: 'money', computed: true },
     ],
     compute(h, items) {
+      // Nominal fee setiap baris selalu mengikuti Fee Per Unit; Grand Total = jumlah unit (yang disetujui) x fee per unit
+      const fee = num(h.fee_perunit);
       items.forEach((it, i) => {
         it.no_urut = i + 1;
-        if (!num(it.nominal_fee) && num(h.fee_perunit)) it.nominal_fee = num(h.fee_perunit);
+        if (fee || !num(it.nominal_fee)) it.nominal_fee = fee;
       });
-      h.total_unit = items.length;
-      h.grand_total = round(items.reduce((s, it) => s + num(it.nominal_fee), 0));
+      const ok = items.filter(approved);
+      h.total_unit = ok.length;
+      h.grand_total = round(ok.reduce((s, it) => s + num(it.nominal_fee), 0));
     },
   },
   service_activity: {

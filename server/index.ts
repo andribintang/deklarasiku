@@ -28,7 +28,7 @@ app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Endpoint tidak di
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   const status = err instanceof HttpError ? err.status : err?.status || 500;
   if (status >= 500) console.error(`[${req.method} ${req.path}]`, err);
-  res.status(status).json({ error: status >= 500 && env.NODE_ENV === 'production' ? 'Terjadi kesalahan server' : err.message });
+  res.status(status).json({ error: status >= 500 && env.NODE_ENV === 'production' ? 'Terjadi kesalahan server' : err.message, ...(err instanceof HttpError && err.data ? err.data : {}) });
 });
 
 async function frontend() {

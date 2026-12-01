@@ -14,8 +14,8 @@ export interface FormSection {
   items?: boolean;
   /** Panel KPI kegiatan servis */
   kpi?: boolean;
-  /** Kartu profil mediator */
-  mediatorCard?: boolean;
+  /** Gerbang Fee Mediator: cabang penugasan + validasi mediator (bagian di bawahnya terkunci sampai valid) */
+  gate?: boolean;
 }
 
 export interface SummaryLine {
@@ -36,6 +36,8 @@ export interface FormLayout {
   itemTotalField?: string;
   /** Baris tambahan di panel ringkasan (selain total utama) */
   summary?: SummaryLine[];
+  /** Label tombol tambah baris (default "Tambah baris") */
+  addLabel?: string;
   /** Field disembunyikan bila kondisi false */
   visibleWhen?: Record<string, (h: H) => boolean>;
   /** Field wajib tambahan bila kondisi true */
@@ -87,27 +89,44 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   },
   mediator: {
     sections: [
-      { key: 'info', title: 'Data Pengajuan', desc: 'Kategori insentif dan customer/instansi', fields: ['__cabang', 'tanggal', 'kategori_insentif_id', 'nama_customer', 'alamat_instansi', 'lokasi_event'] },
+      {
+        key: 'gate',
+        title: 'Cabang Penugasan & Mediator',
+        desc: 'Pilih cabang lalu mediator terdaftar; bagian berikutnya terbuka setelah mediator valid',
+        gate: true,
+        fields: ['__cabang', 'mediator_id'],
+      },
+      {
+        key: 'detail',
+        title: 'Detail Pengajuan & Referensi',
+        desc: 'Alamat terisi otomatis dari data mediator, dapat disesuaikan',
+        fields: ['alamat_instansi', 'lokasi_event', 'tanggal', 'kategori_insentif_id', 'fee_perunit'],
+      },
+      { key: 'items', title: 'Rincian Unit Referensi', desc: 'Nominal fee otomatis = Fee Per Unit', items: true },
       {
         key: 'pay',
-        title: 'Mediator & Pembayaran',
-        desc: 'Pilih mediator, rekening terisi otomatis',
-        mediatorCard: true,
-        fields: ['mediator_id', 'fee_perunit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name', 'ktp_url'],
+        title: 'Metode Pembayaran',
+        desc: 'Transfer ke rekening mediator atau tunai',
+        fields: ['payment_method', 'bank_name', 'bank_account_no', 'bank_account_name', 'alasan_cash'],
       },
-      { key: 'items', title: 'Daftar Unit / Invoice', desc: 'Nominal fee otomatis mengikuti fee per unit', items: true },
     ],
     itemMode: 'table',
     itemTitleField: 'no_invoice',
     itemTotalField: 'nominal_fee',
-    summary: [{ label: 'Total Unit', get: (h) => n(h.total_unit), kind: 'number' }],
+    addLabel: 'Add Unit',
+    summary: [{ label: 'Total Referensi', get: (h) => n(h.total_unit), kind: 'number' }],
     visibleWhen: {
       alasan_cash: isCash,
       bank_name: (h) => !isCash(h),
       bank_account_no: (h) => !isCash(h),
       bank_account_name: (h) => !isCash(h),
     },
-    requiredWhen: { alasan_cash: isCash },
+    requiredWhen: {
+      alasan_cash: isCash,
+      bank_name: (h) => !isCash(h),
+      bank_account_no: (h) => !isCash(h),
+      bank_account_name: (h) => !isCash(h),
+    },
   },
   service_activity: {
     sections: [
