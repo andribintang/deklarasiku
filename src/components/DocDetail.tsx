@@ -326,7 +326,18 @@ export default function DocDetail({
         </div>
       )}
       <Modal open={waOpen} onClose={() => setWaOpen(false)} title="Kirim WhatsApp Manual" size="sm"
-        footer={<Button onClick={async () => { try { await api.post('/notify', wa); toast.success('Pesan masuk antrean WA'); setWaOpen(false); } catch (e) { toast.error(errMsg(e)); } }}>Kirim</Button>}>
+        footer={
+          <Button
+            onClick={() => {
+              const to = wa.to.replace(/\D/g, '').replace(/^0/, '62');
+              if (to.length < 10) return toast.error('Pilih atau isi nomor tujuan yang valid');
+              window.open(`https://wa.me/${to}?text=${encodeURIComponent(wa.message)}`, '_blank', 'noopener');
+              setWaOpen(false);
+            }}
+          >
+            <MessageCircle className="h-4 w-4" /> Kirim via WhatsApp
+          </Button>
+        }>
         <label className="label">Nomor tujuan</label>
         {!waList ? (
           <div className="mb-3 text-sm text-slate-500">Memuat daftar tujuan...</div>
@@ -369,10 +380,6 @@ export default function DocDetail({
         )}
         <label className="label">Pesan</label>
         <textarea className="input min-h-32" value={wa.message} onChange={(e) => setWa({ ...wa, message: e.target.value })} />
-        <a className="mt-2 inline-block text-xs text-brand-700 underline" target="_blank" rel="noreferrer"
-          href={`https://wa.me/${wa.to.replace(/^0/, '62').replace(/\D/g, '')}?text=${encodeURIComponent(wa.message)}`}>
-          atau buka langsung di WhatsApp
-        </a>
       </Modal>
     </Modal>
   );
