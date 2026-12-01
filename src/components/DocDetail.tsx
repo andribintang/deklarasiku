@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
+import { Check, CheckCircle2, Circle, Clock, Copy, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency, formatDate } from '../lib/utils';
 import { fileUrls, PARALLEL_STATUS, ROLE_LABELS, ROLLBACK_MAX_DAYS, stepDone, type ModuleDef } from '../../shared/config';
@@ -17,6 +17,61 @@ const ACTION_LABEL: Record<string, string> = {
   DELETE: 'Menghapus',
   REPLACEMENT: 'Input invoice pengganti',
 };
+
+/** Salin teks ke clipboard (fallback untuk browser lama / non-HTTPS). */
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+/** Sorotan No. Invoice (Cancel Invoice): satu kolom, dipisah "&", tombol salin per nomor. */
+function InvoiceHighlight({ numbers }: { numbers: string[] }) {
+  const toast = useToast();
+  const [copied, setCopied] = useState('');
+  const copy = async (no: string) => {
+    if (await copyText(no)) {
+      setCopied(no);
+      toast.success(`No. Invoice ${no} disalin`);
+      setTimeout(() => setCopied((c) => (c === no ? '' : c)), 1500);
+    } else toast.error('Gagal menyalin, salin manual');
+  };
+  return (
+    <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-700/60 dark:bg-amber-950/30">
+      <div className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+        No. Invoice yang dibatalkan
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+        {numbers.map((no, i) => (
+          <span key={no + i} className="flex items-center gap-2">
+            {i > 0 && <span className="text-lg font-bold text-amber-500">&amp;</span>}
+            <span className="font-mono text-lg font-bold tracking-wide text-slate-900 sm:text-xl dark:text-white">{no}</span>
+            <button
+              type="button"
+              onClick={() => copy(no)}
+              title={`Salin ${no}`}
+              aria-label={`Salin nomor invoice ${no}`}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-300 bg-white text-amber-700 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-300 dark:hover:bg-slate-800"
+            >
+              {copied === no ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+            </button>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function LookupCell({ f, v }: { f: any; v: any }) {
   const rows = useLookup(f.type === 'lookup' ? f.lookup : undefined);
@@ -226,8 +281,17 @@ export default function DocDetail({
             )}
           </div>
 
+          {mod.key === 'cancel_invoice' && (
+            <InvoiceHighlight
+              numbers={[doc.no_invoice, doc.no_invoice_2].map((x) => String(x ?? '').trim()).filter(Boolean)}
+            />
+          )}
+
           <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
-            {mod.headerFields.map((f) => (
+            {mod.headerFields
+              .filter((f) => !(f.legacy && (doc[f.name] === null || doc[f.name] === undefined || doc[f.name] === '')))
+              .filter((f) => !(mod.key === 'cancel_invoice' && (f.name === 'no_invoice' || f.name === 'no_invoice_2')))
+              .map((f) => (
               <div key={f.name} className={f.span === 2 ? 'col-span-2' : ''}>
                 <div className="label">{f.label}</div>
                 <div className="whitespace-pre-wrap text-sm font-medium">

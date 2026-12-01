@@ -94,6 +94,8 @@ export interface Field {
   computed?: boolean;
   /** Tampilkan di tabel daftar */
   list?: boolean;
+  /** Field lama yang sudah tidak ada di form; data lama tetap tersimpan & hanya ditampilkan bila terisi */
+  legacy?: boolean;
   uppercase?: boolean;
   default?: unknown;
   placeholder?: string;
@@ -481,12 +483,12 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'no_invoice_2', label: 'No. Invoice 2', type: 'text', uppercase: true },
       { name: 'nama_konsumen', label: 'Nama Konsumen', type: 'text', required: true, list: true },
       { name: 'no_polisi', label: 'No. Polisi', type: 'text', required: true, uppercase: true, list: true },
-      { name: 'no_mesin', label: 'No. Mesin', type: 'text', uppercase: true },
-      { name: 'no_hp_konsumen', label: 'No. HP Konsumen', type: 'phone' },
-      { name: 'nama_mekanik', label: 'Nama Mekanik', type: 'text' },
+      { name: 'no_mesin', label: 'No. Mesin', type: 'text', uppercase: true, legacy: true },
+      { name: 'no_hp_konsumen', label: 'No. HP Konsumen', type: 'phone', legacy: true },
+      { name: 'nama_mekanik', label: 'Nama Mekanik', type: 'text', legacy: true },
       { name: 'alasan_cancel', label: 'Alasan Cancel', type: 'lookup', lookup: 'alasan_cancel', required: true, list: true },
       { name: 'amount', label: 'Nominal Invoice', type: 'money', required: true, list: true },
-      { name: 'attachment_url', label: 'Lampiran', type: 'file' },
+      { name: 'attachment_url', label: 'Lampiran', type: 'file', legacy: true },
       { name: 'no_invoice_pengganti', label: 'No. Invoice Pengganti', type: 'text', computed: true, list: true },
     ],
   },
