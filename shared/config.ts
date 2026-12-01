@@ -78,7 +78,9 @@ export type FieldType =
   | 'select'
   | 'lookup'
   | 'file'
-  | 'phone';
+  | 'phone'
+  /** pilihan ganda halaman aplikasi (disimpan dipisah koma) */
+  | 'pages';
 
 export interface Field {
   name: string;

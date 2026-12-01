@@ -94,6 +94,13 @@ for (const m of MODULE_LIST) {
     await conn.query('ALTER TABLE users ADD COLUMN password_changed_at DATETIME NULL AFTER last_login_at');
     console.log('+ kolom users.password_changed_at');
   }
+  if (!have.has('approved_at')) {
+    // approved_at NULL + is_active 0 = pendaftar baru yang menunggu persetujuan.
+    // User yang sudah ada dianggap sudah disetujui (yang nonaktif = dinonaktifkan admin).
+    await conn.query('ALTER TABLE users ADD COLUMN approved_at DATETIME NULL AFTER password_changed_at');
+    await conn.query('UPDATE users SET approved_at = created_at WHERE approved_at IS NULL');
+    console.log('+ kolom users.approved_at');
+  }
 }
 await conn.end();
 console.log(`Migrasi selesai: database ${env.DB_NAME} siap. Skema ditulis ke database/schema.sql`);

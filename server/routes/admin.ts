@@ -147,7 +147,14 @@ router.post(
 const users = Router();
 users.use(requireAuth(), requireRole(...ADMIN_ROLES));
 
-const pubUser = (u: any) => ({ ...u, password_hash: undefined, signature: undefined, cabang_ids: parseJson<number[]>(u.cabang_ids, []) });
+const pubUser = (u: any) => ({
+  ...u,
+  password_hash: undefined,
+  signature: undefined,
+  cabang_ids: parseJson<number[]>(u.cabang_ids, []),
+  /** pendaftar mandiri yang belum pernah disetujui admin */
+  is_pending: !u.is_active && !u.approved_at,
+});
 
 users.get(
   '/',
@@ -187,6 +194,7 @@ users.post(
     if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
     row.password_hash = await hashPassword(pw);
     if (row.is_active === undefined) row.is_active = 1;
+    row.approved_at = new Date();
     const cols = Object.keys(row);
     const r = await exec(`INSERT INTO users (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map((c) => row[c])).catch((e) => {
       if (e?.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Email sudah terdaftar');
@@ -205,6 +213,7 @@ users.put(
     const row = userFields(req.body, req.user!.role);
     const cols = Object.keys(row);
     if (cols.length) await exec(`UPDATE users SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), req.params.id]);
+    if (row.is_active) await exec('UPDATE users SET approved_at = COALESCE(approved_at, NOW()) WHERE id = ?', [req.params.id]);
     res.json({ ok: true });
   }),
 );
@@ -225,6 +234,7 @@ users.post(
   ah(async (req, res) => {
     if (Number(req.params.id) === req.user!.id) throw new HttpError(400, 'Tidak dapat menonaktifkan akun sendiri');
     await exec('UPDATE users SET is_active = 1 - is_active WHERE id = ?', [req.params.id]);
+    await exec('UPDATE users SET approved_at = COALESCE(approved_at, NOW()) WHERE id = ? AND is_active = 1', [req.params.id]);
     res.json({ ok: true });
   }),
 );

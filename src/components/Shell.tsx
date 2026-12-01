@@ -35,6 +35,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Repeat,
+  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -138,7 +139,7 @@ const MENU: { group: string; items: MenuItem[] }[] = [
   {
     group: 'Sistem',
     items: [
-      { to: '/management', label: 'Manajemen', icon: UserCog, roles: ADMIN_ROLES },
+      { to: '/management', label: 'Manajemen', icon: UserCog, roles: ADMIN_ROLES, badge: 'pending_users' },
       { to: '/settings', label: 'Pengaturan', icon: Settings, roles: ADMIN_ROLES },
       { to: '/templates', label: 'Template WA', icon: MessageSquare, roles: ADMIN_ROLES },
       { to: '/user-guide', label: 'Panduan', icon: BookOpen, roles: ALL },
@@ -147,7 +148,7 @@ const MENU: { group: string; items: MenuItem[] }[] = [
 ];
 
 function useBadges() {
-  const [b, setB] = useState<{ modules: Record<string, number>; total: number; notifications: number }>({ modules: {}, total: 0, notifications: 0 });
+  const [b, setB] = useState<{ modules: Record<string, number>; total: number; notifications: number; pending_users?: number }>({ modules: {}, total: 0, notifications: 0 });
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -321,7 +322,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   if (!user) return null;
 
   const visible = MENU.map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.includes(user.role)) })).filter((g) => g.items.length);
-  const badgeOf = (k?: string) => (k ? (k === 'total' ? badges.total : badges.modules[k] || 0) : 0);
+  const badgeOf = (k?: string) => (k ? (k === 'total' ? badges.total : k === 'pending_users' ? badges.pending_users || 0 : badges.modules[k] || 0) : 0);
+  const pendingUsers = user.role === 'SUPER_ADMIN' && !user.impersonated_by ? badges.pending_users || 0 : 0;
+  const onPendingList = loc.pathname === '/management' && new URLSearchParams(loc.search).get('status') === 'pending';
   const allItems = visible.flatMap((g) => g.items);
   const iconOf = (path: string) => allItems.find((i) => i.to === path)?.icon || FileText;
 
@@ -512,6 +515,24 @@ export default function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
         <Announcements />
+        {pendingUsers > 0 && !onPendingList && (
+          <div className="no-print flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200 sm:px-5">
+            <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-400 text-amber-950">
+              <UserPlus className="h-4 w-4" />
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-red-500" />
+              <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-red-500" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <b>{pendingUsers} user baru</b> mendaftar dan menunggu persetujuan Anda.
+            </span>
+            <button
+              className="press shrink-0 rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-amber-600"
+              onClick={() => navigate('/management?tab=users&status=pending')}
+            >
+              Tinjau
+            </button>
+          </div>
+        )}
         
         {/* Header desktop */}
         <header className="no-print hidden items-center gap-2 border-b border-slate-200 bg-white px-5 py-2 dark:border-slate-800 dark:bg-slate-900 lg:flex">
