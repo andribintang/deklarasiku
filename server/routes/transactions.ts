@@ -420,6 +420,58 @@ router.get(
   }),
 );
 
+// ------------------------------------------------------------------ tujuan WA manual
+/**
+ * Daftar nomor tujuan untuk modal "Kirim WhatsApp Manual".
+ * - Dibuka oleh pengaju / user cabang (Admin Cabang): Kepala Bengkel cabang dokumen + semua approver modul.
+ * - Dibuka oleh approver (Kabeng, ADH, HO, Manager, dst.): user cabang yang mengajukan dokumen.
+ */
+router.get(
+  '/:module/:id/wa-recipients',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const user = req.user!;
+    assertModuleAccess(m, user);
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canView(user, doc)) throw new HttpError(403, 'Anda tidak berhak melihat dokumen ini');
+    const toRow = (u: any) => ({
+      id: u.id,
+      name: u.display_name,
+      role: u.role,
+      role_label: ROLE_LABELS[u.role as Role] || u.role,
+      phone: u.phone_number || '',
+    });
+    const isRequester = doc.submitted_by === user.id || user.role === 'ADMIN_CABANG';
+    if (!isRequester) {
+      const u = await one<any>('SELECT id, display_name, role, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
+      return res.json({ mode: 'requester', recipients: u ? [toRow(u)] : [] });
+    }
+    const steps = activeSteps(m, !!Number(doc.adh_approval_active));
+    const roles = [...new Set(steps.flatMap((s) => s.roles))];
+    const order = (r: string) => {
+      const i = roles.indexOf(r as Role);
+      return i === -1 ? 99 : i;
+    };
+    const users = roles.length
+      ? await q<any>(
+          `SELECT id, display_name, role, cabang_id, cabang_ids, phone_number FROM users
+           WHERE is_active = 1 AND id <> ? AND role IN (${roles.map(() => '?').join(',')})`,
+          [user.id, ...roles],
+        )
+      : [];
+    const list = users
+      .filter((u) => {
+        if (!isBranchRole(u.role)) return true;
+        const ids = parseJson<number[]>(u.cabang_ids, []).map(Number);
+        if (u.cabang_id) ids.push(Number(u.cabang_id));
+        return ids.includes(Number(doc.cabang_id));
+      })
+      .sort((a, b) => order(a.role) - order(b.role) || String(a.display_name).localeCompare(String(b.display_name)))
+      .map(toRow);
+    res.json({ mode: 'approver', recipients: list });
+  }),
+);
+
 // ------------------------------------------------------------------ detail
 router.get(
   '/:module/:id',

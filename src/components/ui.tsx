@@ -66,7 +66,11 @@ export function Modal({
           </button>
         </div>
         <div className="max-h-[75vh] overflow-y-auto p-5">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">{footer}</div>}
+        {footer && (
+          <div className="no-print sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-white/95 px-5 py-3 shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -246,9 +246,60 @@ export async function fonnteSend(token: string, target: string, message: string)
   return { ok: res.ok && json.status !== false, text };
 }
 
-export async function fonnteDevices(token: string) {
-  const res = await fetch('https://api.fonnte.com/get-devices', { method: 'POST', headers: { Authorization: token } });
-  return res.json();
+async function fonntePost(path: string, token: string) {
+  const res = await fetch(`https://api.fonnte.com/${path}`, { method: 'POST', headers: { Authorization: token } });
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { status: false, reason: text || `HTTP ${res.status}` };
+  }
+}
+
+/**
+ * Cek token Fonnte.
+ * - Token PERANGKAT (dipakai untuk kirim pesan) dicek lewat endpoint `/device`.
+ * - Token AKUN (menu Settings di dashboard Fonnte) hanya berlaku untuk `/get-devices`,
+ *   tidak bisa dipakai mengirim pesan. Endpoint `/get-devices` dengan token perangkat
+ *   selalu membalas `unknown user` — itulah penyebab pesan error sebelumnya.
+ */
+export async function fonnteCheck(token: string) {
+  const dev = await fonntePost('device', token);
+  if (dev?.status) {
+    const connected = String(dev.device_status || '').toLowerCase() === 'connect';
+    return {
+      ok: connected,
+      tokenType: 'device' as const,
+      message: connected
+        ? 'Token perangkat valid dan WhatsApp terhubung. Siap mengirim pesan.'
+        : 'Token perangkat valid, tetapi WhatsApp belum terhubung (disconnect). Scan ulang QR di dashboard Fonnte > Device > Connect.',
+      device: dev.device,
+      name: dev.name,
+      device_status: dev.device_status,
+      quota: dev.quota,
+      package: dev.package,
+      expired: dev.expired,
+      raw: dev,
+    };
+  }
+  const acc = await fonntePost('get-devices', token);
+  if (acc?.status) {
+    return {
+      ok: false,
+      tokenType: 'account' as const,
+      message:
+        'Yang diisi adalah TOKEN AKUN, bukan token perangkat. Token akun tidak bisa dipakai mengirim WA. Buka dashboard Fonnte > menu Device, klik tombol Token pada perangkat Anda, lalu salin token itu ke sini.',
+      devices: acc.data,
+      raw: acc,
+    };
+  }
+  return {
+    ok: false,
+    tokenType: null,
+    message:
+      'Token tidak dikenali Fonnte (' + (dev?.reason || acc?.reason || 'unknown') + '). Pastikan token disalin dari dashboard Fonnte > menu Device > tombol Token pada perangkat, tanpa spasi, lalu klik Simpan dan cek lagi.',
+    raw: dev,
+  };
 }
 
 let running = false;
