@@ -9,6 +9,8 @@ export interface User {
   role: Role;
   cabang_id: number | null;
   cabang_ids: number[];
+  cabang_name?: string | null;
+  cabang_names?: string[];
   phone_number: string | null;
   is_active: boolean;
   signature: string | null;

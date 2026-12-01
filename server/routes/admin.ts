@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
-import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireRole } from '../auth.js';
+import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireImpersonator, requireRole } from '../auth.js';
 import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js';
 import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
@@ -251,8 +251,8 @@ users.delete(
 /** Daftar user ringkas (untuk impersonasi) */
 router.get(
   '/users-lite',
-  requireAuth(),
-  requireRole('SUPER_ADMIN'),
+  requireAuth(true),
+  requireImpersonator,
   ah(async (_req, res) => {
     res.json(await q('SELECT u.id, u.display_name, u.email, u.role, c.name AS cabang_name FROM users u LEFT JOIN cabang c ON c.id = u.cabang_id WHERE u.is_active = 1 ORDER BY u.role, u.display_name'));
   }),

@@ -34,6 +34,7 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
+  Repeat,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -71,7 +72,25 @@ interface MenuItem {
   icon: LucideIcon;
   roles?: readonly Role[];
   badge?: string;
+  /** Aksen warna khusus agar menu penting mudah dikenali */
+  accent?: keyof typeof ACCENTS;
 }
+const ACCENTS = {
+  approval: {
+    idle: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-100 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-500/20 dark:hover:bg-indigo-500/20',
+    active: 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25',
+    bar: 'bg-indigo-500',
+    tile: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
+    tileActive: 'bg-indigo-600 text-white',
+  },
+  monitor: {
+    idle: 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-100 hover:bg-teal-100 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/20 dark:hover:bg-teal-500/20',
+    active: 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-600/25',
+    bar: 'bg-teal-500',
+    tile: 'bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
+    tileActive: 'bg-teal-600 text-white',
+  },
+} as const;
 const ALL = ROLES;
 const notAdhFin = ROLES.filter((r) => r !== 'ADH' && r !== 'FINANCE_MANAGER');
 const MENU: { group: string; items: MenuItem[] }[] = [
@@ -79,7 +98,8 @@ const MENU: { group: string; items: MenuItem[] }[] = [
     group: 'Utama',
     items: [
       { to: '/', label: 'Dashboard', icon: Home },
-      { to: '/approval-center', label: 'Approval Center', icon: ClipboardCheck, roles: ROLES.filter((r) => r !== 'ADMIN_CABANG'), badge: 'total' },
+      { to: '/approval-center', label: 'Approval Center', icon: ClipboardCheck, roles: ROLES.filter((r) => r !== 'ADMIN_CABANG'), badge: 'total', accent: 'approval' },
+      { to: '/monitor', label: 'Monitoring', icon: Eye, accent: 'monitor' },
     ],
   },
   {
@@ -96,7 +116,6 @@ const MENU: { group: string; items: MenuItem[] }[] = [
   {
     group: 'Laporan',
     items: [
-      { to: '/monitor', label: 'Monitoring', icon: Eye },
       { to: '/expenses/reports', label: 'Report Deklarasi', icon: BarChart3 },
       { to: '/expenses/item-report', label: 'Detail Item Bengkel', icon: FileText },
       { to: '/expenses/daily-report', label: 'Laporan Harian', icon: FileText },
@@ -320,6 +339,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const docsActive = openMods.some((m) => path === m.path || path.startsWith(m.path + '/'));
   const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate('/'));
 
+  const cabangLabel = user.cabang_name ? user.cabang_name + ((user.cabang_names?.length || 0) > 1 ? ` +${user.cabang_names!.length - 1}` : '') : 'Kantor Pusat';
   const toggleGroup = (g: string) => setClosedGroups((list) => (list.includes(g) ? list.filter((x) => x !== g) : [...list, g]));
 
   const renderNav = (mini: boolean) => (
@@ -346,6 +366,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             {!closed &&
               g.items.map((i) => {
                 const n = badgeOf(i.badge);
+                const ac = i.accent ? ACCENTS[i.accent] : null;
                 return (
                   <NavLink
                     key={i.to}
@@ -356,10 +377,18 @@ export default function Shell({ children }: { children: ReactNode }) {
                       cn(
                         'relative flex items-center rounded-lg text-sm font-medium transition',
                         mini ? 'mb-1 justify-center p-2.5' : 'gap-2.5 px-2.5 py-2',
-                        isActive ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
+                        ac && 'mb-1 font-semibold',
+                        ac
+                          ? isActive
+                            ? ac.active
+                            : ac.idle
+                          : isActive
+                            ? 'bg-brand-700 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
                       )
                     }
                   >
+                    {ac && !mini && <span className={cn('absolute -left-3 top-1.5 bottom-1.5 w-1 rounded-r-full', ac.bar)} />}
                     <i.icon className={cn('shrink-0', mini ? 'h-5 w-5' : 'h-4 w-4')} />
                     {!mini && <span className="flex-1 truncate">{i.label}</span>}
                     {n > 0 &&
@@ -451,7 +480,7 @@ export default function Shell({ children }: { children: ReactNode }) {
               )}
               <div className="min-w-0 flex-1 px-1">
                 <div className="truncate text-[17px] font-bold leading-tight">{pageTitle}</div>
-                {isRoot && <div className="truncate text-[11px] text-white/75">{user.display_name} • {ROLE_LABELS[user.role]}</div>}
+                {isRoot && <div className="truncate text-[11px] text-white/75">{user.display_name} • {ROLE_LABELS[user.role]} • {cabangLabel}</div>}
               </div>
               <NotificationBell count={badges.notifications} mobile />
               <Link to="/profile" className="press ml-0.5 mr-1 flex h-8 w-8 items-center justify-center rounded-full bg-white text-sm font-bold text-brand-800" aria-label="Profil">
@@ -463,7 +492,13 @@ export default function Shell({ children }: { children: ReactNode }) {
 
         {user.impersonated_by && (
           <div className="no-print flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-400 px-3 py-1.5 text-center text-xs font-medium text-slate-900 sm:text-sm">
-            <span>Mode impersonasi: Anda login sebagai <b>{user.display_name}</b> ({user.role})</span>
+            <span>Mode impersonasi: Anda login sebagai <b>{user.display_name}</b> ({ROLE_LABELS[user.role]}{user.cabang_name ? ` • ${user.cabang_name}` : ''})</span>
+            <button
+              className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-xs font-semibold text-slate-900 ring-1 ring-slate-900/20 hover:bg-amber-50"
+              onClick={() => setImpOpen(true)}
+            >
+              <Repeat className="h-3.5 w-3.5" /> Ganti User
+            </button>
             <button
               className="rounded bg-slate-900 px-2 py-0.5 text-xs text-white"
               onClick={async () => {
@@ -494,6 +529,11 @@ export default function Shell({ children }: { children: ReactNode }) {
               <Eye className="h-4 w-4" /> <span>Impersonasi</span>
             </Button>
           )}
+          {!!user.impersonated_by && (
+            <Button variant="ghost" size="sm" onClick={() => setImpOpen(true)}>
+              <Repeat className="h-4 w-4" /> <span>Ganti User</span>
+            </Button>
+          )}
           {pwa.canPrompt && (
             <Button variant="ghost" size="sm" onClick={doInstall}>
               <Download className="h-4 w-4" /> Install Aplikasi
@@ -507,9 +547,12 @@ export default function Shell({ children }: { children: ReactNode }) {
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-800">
               {user.display_name.slice(0, 1).toUpperCase()}
             </div>
-            <div className="text-left">
-              <div className="text-sm font-semibold leading-tight">{user.display_name}</div>
-              <div className="text-[11px] text-slate-500">{ROLE_LABELS[user.role]}</div>
+            <div className="max-w-[260px] text-left" title={`${user.display_name} • ${ROLE_LABELS[user.role]} • ${(user.cabang_names?.length ? user.cabang_names.join(', ') : 'Kantor Pusat')}`}>
+              <div className="truncate text-sm font-semibold leading-tight">{user.display_name}</div>
+              <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                <span className="shrink-0 rounded bg-brand-50 px-1.5 font-semibold text-brand-700 dark:bg-brand-900/30 dark:text-brand-300">{ROLE_LABELS[user.role]}</span>
+                <span className="truncate">{cabangLabel}</span>
+              </div>
             </div>
           </Link>
           <button onClick={logout} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="Keluar">
@@ -631,7 +674,8 @@ export default function Shell({ children }: { children: ReactNode }) {
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-lg font-black text-brand-800">{user.display_name.slice(0, 1).toUpperCase()}</div>
           <div className="min-w-0 flex-1">
             <div className="truncate font-bold">{user.display_name}</div>
-            <div className="truncate text-xs text-white/80">{ROLE_LABELS[user.role]} • {user.email}</div>
+            <div className="truncate text-xs text-white/80">{ROLE_LABELS[user.role]} • {cabangLabel}</div>
+            <div className="truncate text-[11px] text-white/60">{user.email}</div>
           </div>
           <ChevronRight className="h-5 w-5 text-white/70" />
         </Link>
@@ -666,9 +710,15 @@ export default function Shell({ children }: { children: ReactNode }) {
                 {g.items.map((i) => {
                   const b = badgeOf(i.badge);
                   const active = current?.to === i.to;
+                  const ac = i.accent ? ACCENTS[i.accent] : null;
                   return (
                     <Link key={i.to} to={i.to} className={cn('press relative flex flex-col items-center gap-1.5 rounded-2xl px-1 py-2.5 text-center', active ? 'bg-brand-50 dark:bg-brand-900/20' : 'active:bg-slate-100 dark:active:bg-slate-800')}>
-                      <span className={cn('flex h-11 w-11 items-center justify-center rounded-2xl', active ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')}>
+                      <span
+                        className={cn(
+                          'flex h-11 w-11 items-center justify-center rounded-2xl',
+                          ac ? (active ? ac.tileActive : ac.tile) : active ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+                        )}
+                      >
                         <i.icon className="h-5 w-5" />
                       </span>
                       <span className="line-clamp-2 text-[11px] font-medium leading-tight">{i.label}</span>
@@ -681,9 +731,10 @@ export default function Shell({ children }: { children: ReactNode }) {
           ))}
 
         <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800">
-          {user.role === 'SUPER_ADMIN' && !user.impersonated_by && (
+          {((user.role === 'SUPER_ADMIN' && !user.impersonated_by) || !!user.impersonated_by) && (
             <button onClick={() => { setSheet(null); setImpOpen(true); }} className="press flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-sm font-medium dark:border-slate-800">
-              <Eye className="h-5 w-5 text-slate-500" /> Impersonasi User
+              {user.impersonated_by ? <Repeat className="h-5 w-5 text-slate-500" /> : <Eye className="h-5 w-5 text-slate-500" />}
+              {user.impersonated_by ? 'Ganti User Impersonasi' : 'Impersonasi User'}
             </button>
           )}
           <button onClick={toggle} className="press flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-sm font-medium dark:border-slate-800">
@@ -697,7 +748,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         <div className="mt-3 text-center text-[10px] text-slate-400">System Approval H2 • Bintang Motor</div>
       </Sheet>
 
-      <ImpersonateDialog open={impOpen} onClose={() => setImpOpen(false)} />
+      <ImpersonateDialog open={impOpen} onClose={() => setImpOpen(false)} currentUserId={user.impersonated_by ? user.id : undefined} />
     </div>
   );
 }

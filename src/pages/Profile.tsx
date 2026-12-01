@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
 import { api, errMsg } from '../lib/api';
-import { ROLE_LABELS } from '../../shared/config';
+import { ADMIN_ROLES, isBranchRole, ROLE_LABELS } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 
@@ -10,6 +10,20 @@ export default function Profile() {
   const toast = useToast();
   const [name, setName] = useState(user!.display_name);
   const [phone, setPhone] = useState(user!.phone_number || '');
+  const [email, setEmail] = useState(user!.email);
+  const [cabangId, setCabangId] = useState(user!.cabang_id ? String(user!.cabang_id) : '');
+  const [cabangList, setCabangList] = useState<{ id: number; name: string; code?: string }[]>([]);
+  useEffect(() => {
+    api.get('/public/bootstrap').then((r) => setCabangList(r.data.cabang || [])).catch(() => {});
+  }, []);
+  const branchRole = isBranchRole(user!.role);
+  const canEditCabang = ADMIN_ROLES.includes(user!.role) || !user!.cabang_ids.length;
+  const others = (user!.cabang_names || []).filter((n) => n !== user!.cabang_name);
+  const saveProfile = () => {
+    if (!email.trim()) return toast.error('Email wajib diisi');
+    if (canEditCabang && branchRole && !cabangId) return toast.error('Cabang wajib dipilih');
+    run('p', () => api.put('/auth/me', { display_name: name, phone_number: phone, email: email.trim(), ...(canEditCabang ? { cabang_id: cabangId ? Number(cabangId) : null } : {}) }), 'Profil disimpan');
+  };
   const [pw, setPw] = useState({ old_password: '', new_password: '' });
   const sig = useRef<SignatureCanvas>(null);
   const [busy, setBusy] = useState('');
@@ -24,11 +38,26 @@ export default function Profile() {
   };
   return (
     <div className="max-w-3xl space-y-5">
-      <PageHeader title="Profil Saya" subtitle={`${user!.email} • ${ROLE_LABELS[user!.role]}`} />
+      <PageHeader title="Profil Saya" subtitle={`${user!.display_name} • ${ROLE_LABELS[user!.role]} • ${user!.cabang_name || 'Kantor Pusat'}`} />
       <div className="card grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
         <div><label className="label">Nama</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
-        <div><label className="label">No. WhatsApp</label><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
-        <div><Button loading={busy === 'p'} onClick={() => run('p', () => api.put('/auth/me', { display_name: name, phone_number: phone }), 'Profil disimpan')}>Simpan Profil</Button></div>
+        <div><label className="label">No. WhatsApp</label><input className="input" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+        <div>
+          <label className="label">Email (untuk login)</label>
+          <input className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          {email.trim().toLowerCase() !== user!.email && <p className="mt-1 text-xs text-amber-600">Setelah disimpan, login berikutnya memakai email baru ini.</p>}
+        </div>
+        <div>
+          <label className="label">Cabang{branchRole ? '' : ' (opsional)'}</label>
+          <select className="input disabled:cursor-not-allowed disabled:opacity-70" disabled={!canEditCabang} value={cabangId} onChange={(e) => setCabangId(e.target.value)}>
+            <option value="">{branchRole ? '- Pilih cabang -' : 'Kantor Pusat / tanpa cabang'}</option>
+            {cabangList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {user!.cabang_id && !cabangList.some((c) => c.id === user!.cabang_id) && <option value={user!.cabang_id}>{user!.cabang_name || `Cabang #${user!.cabang_id}`}</option>}
+          </select>
+          {!canEditCabang && <p className="mt-1 text-xs text-slate-500">Cabang hanya bisa diubah oleh admin. Hubungi admin jika perlu pindah cabang.</p>}
+          {others.length > 0 && <p className="mt-1 text-xs text-slate-500">Cabang tambahan (diatur admin): {others.join(', ')}</p>}
+        </div>
+        <div className="sm:col-span-2"><Button loading={busy === 'p'} onClick={saveProfile}>Simpan Profil</Button></div>
       </div>
       <div className="card p-5">
         <h3 className="mb-3 font-semibold">Tanda Tangan Digital</h3>

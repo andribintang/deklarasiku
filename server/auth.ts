@@ -94,6 +94,21 @@ export function requireRole(...roles: Role[]) {
   };
 }
 
+/** SUPER_ADMIN, atau sesi impersonasi yang dimulai oleh SUPER_ADMIN (untuk ganti user langsung). */
+export async function requireImpersonator(req: Request, _res: Response, next: NextFunction) {
+  try {
+    if (!req.user) throw new HttpError(401, 'Silakan login');
+    if (req.user.role === 'SUPER_ADMIN' && !req.user.impersonated_by) return next();
+    if (req.user.impersonated_by) {
+      const orig = await loadUser(req.user.impersonated_by);
+      if (orig?.role === 'SUPER_ADMIN' && orig.is_active) return next();
+    }
+    throw new HttpError(403, 'Anda tidak memiliki akses ke fitur ini');
+  } catch (e) {
+    next(e);
+  }
+}
+
 /** Filter SQL cabang sesuai role user. Mengembalikan [klausa, params]. */
 export function branchScope(user: AuthUser, column = 'cabang_id'): [string, any[]] {
   if (!isBranchRole(user.role)) return ['1=1', []];
