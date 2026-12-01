@@ -4,7 +4,7 @@ import { useAuth } from './context/AuthContext';
 import { Spinner } from './components/ui';
 import Shell from './components/Shell';
 import Login from './pages/Login';
-import CompleteProfile from './pages/CompleteProfile';
+import CompleteProfile, { profileGaps } from './pages/CompleteProfile';
 import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, MODULES, ROLES, type Role } from '../shared/config';
 import { MASTERS } from '../shared/masters';
 
@@ -33,7 +33,7 @@ function Guard({ roles, children }: { roles?: readonly Role[]; children: ReactNo
 }
 
 export default function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, offerPwChange } = useAuth();
   if (loading) return <Spinner className="h-full" />;
   if (!user)
     return (
@@ -55,8 +55,9 @@ export default function App() {
         </div>
       </div>
     );
-  const needsBranch = ['ADMIN_CABANG', 'KABENG', 'ADH'].includes(user.role) && !user.cabang_ids.length;
-  if (!user.phone_number || needsBranch) return <CompleteProfile />;
+  // Onboarding setelah login: HP, cabang, dan tanda tangan wajib; ganti password awal opsional.
+  // Dilewati saat Super Admin sedang impersonasi agar tidak mengisi data milik user lain.
+  if (!user.impersonated_by && profileGaps(user, offerPwChange).length) return <CompleteProfile />;
 
   const mod = (k: keyof typeof MODULES) => (
     <Guard roles={ROLES.filter((r) => !MODULES[k].deniedRoles?.includes(r))}>

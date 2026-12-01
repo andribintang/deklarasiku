@@ -155,7 +155,8 @@ users.post(
   ah(async (req, res) => {
     const pw = String(req.body.password || '');
     if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
-    await exec('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(pw), req.params.id]);
+    // Password hasil reset admin dianggap password awal: user ditawari menggantinya saat login berikutnya
+    await exec('UPDATE users SET password_hash = ?, password_changed_at = NULL WHERE id = ?', [await hashPassword(pw), req.params.id]);
     res.json({ ok: true });
   }),
 );

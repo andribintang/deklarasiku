@@ -6,8 +6,15 @@ export const router = Router();
 
 async function profile(id: number) {
   const u = await loadUser(id);
-  const row = await one<any>('SELECT signature, area_operasional, wilayah FROM users WHERE id = ?', [id]);
-  return { ...u, signature: row?.signature || null, area_operasional: row?.area_operasional, wilayah: row?.wilayah };
+  const row = await one<any>('SELECT signature, area_operasional, wilayah, password_changed_at FROM users WHERE id = ?', [id]);
+  return {
+    ...u,
+    signature: row?.signature || null,
+    area_operasional: row?.area_operasional,
+    wilayah: row?.wilayah,
+    // false = masih memakai password awal / hasil reset admin (belum pernah diganti sendiri)
+    password_changed: !!row?.password_changed_at,
+  };
 }
 
 router.post(
@@ -75,6 +82,7 @@ router.put(
     if (req.body.signature !== undefined) {
       const sig = String(req.body.signature || '');
       if (sig.length > 2_000_000) throw new HttpError(400, 'Ukuran tanda tangan terlalu besar');
+      if (sig && !/^data:image\/(png|jpe?g|webp);base64,/.test(sig)) throw new HttpError(400, 'Format tanda tangan tidak valid');
       sets.push('signature = ?');
       vals.push(sig || null);
     }
@@ -96,7 +104,8 @@ router.post(
     if (!(await checkPassword(String(req.body?.old_password || ''), row.password_hash))) throw new HttpError(400, 'Password lama salah');
     const np = String(req.body?.new_password || '');
     if (np.length < 6) throw new HttpError(400, 'Password baru minimal 6 karakter');
-    await exec('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(np), req.user!.id]);
+    if (np === String(req.body?.old_password || '')) throw new HttpError(400, 'Password baru harus berbeda dari password lama');
+    await exec('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?', [await hashPassword(np), req.user!.id]);
     res.json({ ok: true });
   }),
 );
