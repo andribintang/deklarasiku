@@ -17,6 +17,8 @@ exec 9>/tmp/deklarasiku-update.lock
 flock -n 9 || { echo "Update lain sedang berjalan." >&2; exit 1; }
 
 log "Mengambil kode terbaru ($BRANCH)"
+# database/schema.sql ditulis ulang oleh db:migrate; buang salinan lokal agar checkout tidak gagal
+git checkout -- database/schema.sql 2>/dev/null || true
 git fetch origin "$BRANCH"
 git checkout -B "$BRANCH" "origin/$BRANCH"
 git log --oneline -1
@@ -28,6 +30,7 @@ npm run build
 log "Migrasi database"
 npm run db:migrate
 npm run db:seed
+git checkout -- database/schema.sql 2>/dev/null || true
 mkdir -p uploads
 
 log "Restart aplikasi"
