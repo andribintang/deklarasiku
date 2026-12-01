@@ -44,6 +44,7 @@ export type Status = string;
 export const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Draft',
   WAITING_KABENG: 'Menunggu Kabeng',
+  WAITING_APPROVAL: 'Menunggu Approval (Paralel)',
   WAITING_ADH: 'Menunggu ADH',
   WAITING_HO: 'Menunggu HO',
   WAITING_SERVICE_MANAGER: 'Menunggu Service Manager',
@@ -498,31 +499,101 @@ export function activeSteps(mod: ModuleDef, adhActive: boolean): FlowStep[] {
   return mod.steps.filter((s) => !s.adhOnly || adhActive);
 }
 
-export function nextStatus(mod: ModuleDef, current: string, adhActive: boolean): string {
-  const steps = activeSteps(mod, adhActive);
-  const idx = steps.findIndex((s) => s.status === current);
-  if (idx === -1) return steps[0]?.status ?? 'FINISH';
-  return steps[idx + 1]?.status ?? 'FINISH';
+/**
+ * Status dokumen setelah disetujui Kepala Bengkel: semua tahap berikutnya
+ * (ADH, Service Manager, Manajer Operasional, Finance, HO, ...) berjalan paralel,
+ * boleh disetujui siapa saja lebih dulu dan bersamaan. Dokumen selesai (FINISH)
+ * setelah semua tahap tersebut menyetujui.
+ */
+export const PARALLEL_STATUS = 'WAITING_APPROVAL';
+
+/** Tahap paralel = semua tahap aktif setelah tahap pertama (Kepala Bengkel). */
+export function parallelSteps(mod: ModuleDef, adhActive: boolean): FlowStep[] {
+  return activeSteps(mod, adhActive).slice(1);
+}
+
+/** Token persetujuan sebuah tahap. Tahap `parallel` (mis. Koordinator HO + Service Manager) butuh token per role. */
+export function stepTokens(s: FlowStep): string[] {
+  return s.parallel ? s.roles.map((r) => `${s.status}:${r}`) : [s.status];
+}
+
+export function stepDone(s: FlowStep, approvals: string[] | null | undefined): boolean {
+  const done = approvals || [];
+  return stepTokens(s).every((t) => done.includes(t));
+}
+
+type DocLike = {
+  status: string;
+  cabang_id: number | string;
+  parallel_approvals?: string[] | null;
+  adh_approval_active?: number | boolean | string | null;
+};
+
+/** Tahap paralel yang belum disetujui. */
+export function pendingSteps(mod: ModuleDef, doc: DocLike): FlowStep[] {
+  return parallelSteps(mod, !!Number(doc.adh_approval_active)).filter((s) => !stepDone(s, doc.parallel_approvals));
+}
+
+/**
+ * Konversi status berjenjang lama (WAITING_ADH/HO/OPERATIONAL/FINANCE) ke status paralel:
+ * tahap sebelum status lama dianggap sudah disetujui.
+ * `roleApprovals` = isi parallel_approvals lama (berisi nama role untuk tahap `parallel`).
+ */
+export function legacyApprovals(mod: ModuleDef, adhActive: boolean, legacyStatus: string, roleApprovals: string[] = []): string[] {
+  const steps = parallelSteps(mod, adhActive);
+  const idx = steps.findIndex((s) => s.status === legacyStatus);
+  if (idx === -1) return [];
+  const out = steps.slice(0, idx).flatMap(stepTokens);
+  const cur = steps[idx];
+  if (cur.parallel) for (const r of roleApprovals) if (cur.roles.includes(r as Role)) out.push(`${cur.status}:${r}`);
+  return out;
 }
 
 export function findStep(mod: ModuleDef, status: string) {
   return mod.steps.find((s) => s.status === status);
 }
 
+/** Tahap yang dapat disetujui user ini sekarang (kosong = tidak ada aksi). */
+export function actionableSteps(
+  mod: ModuleDef,
+  doc: DocLike,
+  user: { role: Role; cabang_ids: (number | string)[] },
+  opts: { allowSuperAdmin?: boolean } = {},
+): FlowStep[] {
+  const superAdmin = !!opts.allowSuperAdmin && user.role === 'SUPER_ADMIN';
+  if (!superAdmin && isBranchRole(user.role) && !user.cabang_ids.map(String).includes(String(doc.cabang_id))) return [];
+  const approvals = doc.parallel_approvals || [];
+  if (doc.status === PARALLEL_STATUS) {
+    const pending = pendingSteps(mod, doc);
+    // Super Admin menyetujui satu tahap per klik (tahap tertunda pertama)
+    if (superAdmin) return pending.slice(0, 1);
+    return pending.filter((s) => s.roles.includes(user.role) && !(s.parallel && approvals.includes(`${s.status}:${user.role}`)));
+  }
+  const step = findStep(mod, doc.status);
+  if (!step) return [];
+  if (superAdmin) return [step];
+  if (!step.roles.includes(user.role)) return [];
+  if (step.parallel && (approvals.includes(user.role) || approvals.includes(`${step.status}:${user.role}`))) return [];
+  return [step];
+}
+
 /** Apakah user dengan role & cabang ini wajib bertindak atas dokumen. */
 export function canActOnStep(
   mod: ModuleDef,
-  doc: { status: string; cabang_id: number | string; parallel_approvals?: string[] | null },
+  doc: DocLike,
   user: { role: Role; cabang_ids: (number | string)[] },
   opts: { allowSuperAdmin?: boolean } = {},
 ): boolean {
-  const step = findStep(mod, doc.status);
-  if (!step) return false;
-  if (opts.allowSuperAdmin && user.role === 'SUPER_ADMIN') return true;
-  if (!step.roles.includes(user.role)) return false;
-  if (isBranchRole(user.role) && !user.cabang_ids.map(String).includes(String(doc.cabang_id))) return false;
-  if (step.parallel && (doc.parallel_approvals || []).includes(user.role)) return false;
-  return true;
+  return actionableSteps(mod, doc, user, opts).length > 0;
+}
+
+/** Status dokumen yang mungkin menunggu tindakan role ini. */
+export function statusesForRole(mod: ModuleDef, role: Role): string[] {
+  const out = new Set<string>();
+  mod.steps.forEach((s, i) => {
+    if (s.roles.includes(role)) out.add(i === 0 ? s.status : PARALLEL_STATUS);
+  });
+  return [...out];
 }
 
 export const TRIGGER_EVENTS = [

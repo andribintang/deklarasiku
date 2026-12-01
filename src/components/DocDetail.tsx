@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency, formatDate } from '../lib/utils';
-import { fileUrls, ROLE_LABELS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { fileUrls, PARALLEL_STATUS, ROLE_LABELS, ROLLBACK_MAX_DAYS, stepDone, type ModuleDef } from '../../shared/config';
 import { displayValue, useLookup } from './FieldInput';
 import { Button, confetti, Modal, Spinner, StatusBadge, useToast } from './ui';
 import { refreshBadges } from './Shell';
@@ -96,6 +96,8 @@ export default function DocDetail({
   const p = data?.permissions || {};
   const approvedLog = (status: string) => data?.logs.filter((l: any) => l.action === 'APPROVE' && l.status_from === status);
   const curIdx = data ? data.steps.findIndex((s: any) => s.status === doc.status) : -1;
+  const isParallel = doc?.status === PARALLEL_STATUS;
+  const approvals: string[] = doc?.parallel_approvals || [];
 
   return (
     <Modal open={!!id} onClose={onClose} size="xl" title={doc ? `${mod.shortTitle} • ${doc[mod.numberField]}` : 'Memuat...'}>
@@ -121,21 +123,33 @@ export default function DocDetail({
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
             <span className="flex items-center gap-1 font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Pengajuan</span>
             {data.steps.map((s: any, i: number) => {
-              const done = doc.status === 'FINISH' || (curIdx > -1 && i < curIdx);
-              const active = i === curIdx;
+              // Setelah Kepala Bengkel (tahap pertama), semua tahap berjalan paralel
+              const done =
+                doc.status === 'FINISH' || (isParallel ? i === 0 || stepDone(s, approvals) : curIdx > -1 && i < curIdx);
+              const active = isParallel ? i > 0 && !done : i === curIdx;
               const log = approvedLog(s.status)?.at(-1);
+              const roleDone = s.parallel && !done ? approvals.filter((a) => a.startsWith(s.status + ':')).map((a) => ROLE_LABELS[a.split(':')[1] as keyof typeof ROLE_LABELS] || a.split(':')[1]) : [];
               return (
                 <span key={s.status} className="flex items-center gap-1">
-                  <span className="text-slate-300">→</span>
+                  <span className="text-slate-300">{i > 1 ? '|' : '→'}</span>
+                  {i === 1 && <span className="rounded bg-sky-100 px-1 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">paralel</span>}
                   <span className={cn('flex items-center gap-1', done ? 'font-semibold text-emerald-700' : active ? 'font-semibold text-amber-600' : 'text-slate-400')}>
                     {done ? <CheckCircle2 className="h-4 w-4" /> : active ? <Clock className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
                     {s.label}
-                    {s.parallel && active && doc.parallel_approvals?.length > 0 && <span>({doc.parallel_approvals.join(', ')} ✓)</span>}
+                    {roleDone.length > 0 && <span>({roleDone.join(', ')} ✓)</span>}
                     {done && log && <span className="font-normal text-slate-500">({log.user_name})</span>}
                   </span>
                 </span>
               );
             })}
+            {data.steps.length > 1 && (
+              <span className="flex items-center gap-1">
+                <span className="text-slate-300">→</span>
+                <span className={cn('flex items-center gap-1', doc.status === 'FINISH' ? 'font-semibold text-emerald-700' : 'text-slate-400')}>
+                  {doc.status === 'FINISH' ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />} Selesai
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
@@ -278,7 +292,7 @@ export default function DocDetail({
                   </Button>
                 )}
                 <Button variant="success" loading={busy === 'approve'} onClick={() => act('approve', p.itemVerification ? { item_approvals: itemOk } : {})}>
-                  <Check className="h-4 w-4" /> Setujui
+                  <Check className="h-4 w-4" /> Setujui{p.approveAs?.length && isParallel ? ` sbg ${p.approveAs.join(' & ')}` : ''}
                 </Button>
               </>
             )}

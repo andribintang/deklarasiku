@@ -36,6 +36,36 @@ for (const m of MODULE_LIST) {
     }
   }
 }
+
+// Alur approval paralel setelah Kabeng: pindahkan dokumen yang masih di status berjenjang lama
+// (WAITING_ADH / WAITING_HO / WAITING_OPERATIONAL / WAITING_FINANCE / ...) ke WAITING_APPROVAL.
+// Tahap sebelum status lama dianggap sudah disetujui. Aman dijalankan berulang.
+{
+  const { PARALLEL_STATUS, legacyApprovals, activeSteps, findStep } = await import('../shared/config.js');
+  for (const m of MODULE_LIST) {
+    const [rows] = await conn.query(
+      `SELECT t.id, t.status, t.parallel_approvals, c.adh_approval_active FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id
+       WHERE t.status LIKE 'WAITING%' AND t.status NOT IN ('WAITING_KABENG', ?)`,
+      [PARALLEL_STATUS],
+    );
+    let n = 0;
+    for (const r of rows as any[]) {
+      const adh = !!Number(r.adh_approval_active);
+      if (!findStep(m, r.status) || activeSteps(m, adh)[0]?.status === r.status) continue;
+      let old: string[] = [];
+      try {
+        old = typeof r.parallel_approvals === 'string' ? JSON.parse(r.parallel_approvals) : r.parallel_approvals || [];
+      } catch {
+        old = [];
+      }
+      const approvals = legacyApprovals(m, adh, r.status, old);
+      await conn.query(`UPDATE ${m.table} SET status = ?, parallel_approvals = ? WHERE id = ?`, [PARALLEL_STATUS, JSON.stringify(approvals), r.id]);
+      n++;
+    }
+    if (n) console.log(`~ ${m.table}: ${n} dokumen dipindah ke approval paralel`);
+  }
+}
+
 // Kolom tambahan tabel users (ditambahkan setelah tabel dibuat)
 {
   const [cols] = await conn.query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'", [env.DB_NAME]);

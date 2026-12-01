@@ -23,10 +23,11 @@ export default function UserGuide() {
           <thead><tr><th>Modul</th><th>Tahapan</th></tr></thead>
           <tbody>
             {MODULE_LIST.map((m) => (
-              <tr key={m.key}><td className="font-medium">{m.title}</td><td>{m.noDraft ? '' : 'Draft → '}{m.steps.map((s) => s.label + (s.adhOnly ? ' (jika aktif)' : '') + (s.parallel ? ' (paralel)' : '')).join(' → ')} → Selesai</td></tr>
+              <tr key={m.key}><td className="font-medium">{m.title}</td><td>{m.noDraft ? '' : 'Draft → '}{m.steps[0].label} → [{m.steps.slice(1).map((s) => s.label + (s.adhOnly ? ' (jika aktif)' : '')).join(' + ')}] → Selesai</td></tr>
             ))}
           </tbody>
         </table>
+        <p className="mt-2 text-xs text-slate-500">Tahap di dalam [ ] berjalan paralel setelah Kepala Bengkel menyetujui: boleh disetujui siapa saja lebih dulu dan bersamaan. Dokumen selesai setelah semua tahap tersebut menyetujui.</p>
       </div>
       <div className="card p-5 text-sm">
         <h3 className="mb-2 text-base font-semibold">Role</h3>
