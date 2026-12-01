@@ -98,6 +98,18 @@ export interface Field {
   placeholder?: string;
   /** Lebar kolom di grid form (1-4) */
   span?: number;
+  /** Untuk type file: jumlah foto maksimal (>1 = multi foto, URL disimpan dipisah baris baru) */
+  maxFiles?: number;
+  /** Untuk type file: hanya foto, dikompres otomatis hingga ukuran ini (KB) */
+  imageMaxKB?: number;
+}
+
+/** Daftar URL dari nilai field file (multi foto disimpan dipisah baris baru). */
+export function fileUrls(v: unknown): string[] {
+  return String(v ?? '')
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 }
 
 export type LookupKey =
@@ -422,7 +434,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'cost_per_unit', label: 'Cost per Unit (Rp/UE)', type: 'money', computed: true },
       { name: 'laba_operasional', label: 'Laba Operasional', type: 'money', computed: true },
       { name: 'catatan_hasil', label: 'Catatan Hasil', type: 'textarea', span: 2 },
-      { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
+      { name: 'lampiran_url', label: 'Lampiran Bukti (Foto)', type: 'file', required: true, maxFiles: 2, imageMaxKB: 100 },
     ],
     itemTitle: 'Rincian Biaya Kegiatan',
     itemFields: [

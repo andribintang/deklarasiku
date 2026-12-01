@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronUp,
   Circle,
+  Camera,
   Copy,
   FileText,
   Banknote,
@@ -24,14 +25,14 @@ import {
 } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber, today } from '../lib/utils';
-import { activeSteps, isBranchRole, MODULES, type Field, type ModuleKey } from '../../shared/config';
+import { activeSteps, fileUrls, isBranchRole, MODULES, type Field, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import { FieldInput } from '../components/FieldInput';
 import { confetti, Spinner, useToast } from '../components/ui';
 import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
-import { DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
+import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
 
 type Row = Record<string, any>;
 const NUMERIC = ['money', 'number', 'percent'];
@@ -559,7 +560,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     const wide = span || f.type === 'textarea' || f.span === 2 || f.type === 'file';
     return (
       <FieldShell key={name} label={f.label} required={isRequired(f)} auto={f.computed} error={err} className={wide ? 'sm:col-span-2' : ''}>
-        {f.type === 'file' ? (
+        {f.type === 'file' && f.imageMaxKB ? (
+          <PhotoDrop value={header[name]} onChange={(v) => setH(name, v)} maxFiles={f.maxFiles || 1} maxKB={f.imageMaxKB} invalid={!!err} />
+        ) : f.type === 'file' ? (
           <FileDrop value={header[name]} onChange={(v) => setH(name, v)} compact={name === 'ktp_url'} />
         ) : f.type === 'textarea' ? (
           <div>
@@ -875,7 +878,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             const st = states[i];
             const done = st.req > 0 && st.bad === 0;
             return (
-              <section key={s.key} data-section={s.key} className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <section key={s.key} data-section={s.key} className="flex flex-col overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 dark:border-slate-800">
                   <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold', done ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200')}>
                     {done ? <CheckCircle2 className="h-4 w-4" /> : i + 1}
@@ -901,7 +904,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                 {s.items ? (
                   <div className="rounded-b-2xl bg-slate-100 dark:bg-slate-950/60">{itemsBlock}</div>
                 ) : (
-                  <div className="rounded-b-2xl bg-slate-100 p-4 sm:p-5 dark:bg-slate-950/60">
+                  <div className="flex-1 rounded-b-2xl bg-slate-100 p-4 sm:p-5 dark:bg-slate-950/60">
                     {s.gate ? (
                       gateBlock
                     ) : (
@@ -916,15 +919,33 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               </section>
             );
           };
+          /** Bagian `half` yang berurutan dibuat berdampingan 2 kolom di desktop */
+          const renderList = (list: FormSection[], offset: number) => {
+            const out: ReactNode[] = [];
+            for (let j = 0; j < list.length; j++) {
+              if (list[j].half && list[j + 1]?.half) {
+                const group: ReactNode[] = [];
+                const start = j;
+                while (j < list.length && list[j].half) group.push(renderSection(list[j], offset + j++));
+                j--;
+                out.push(
+                  <div key={`half-${list[start].key}`} className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                    {group}
+                  </div>,
+                );
+              } else out.push(renderSection(list[j], offset + j));
+            }
+            return out;
+          };
           const gateIdx = layout.sections.findIndex((x) => x.gate);
-          if (gateIdx < 0) return layout.sections.map(renderSection);
+          if (gateIdx < 0) return renderList(layout.sections, 0);
           const locked = !mediatorOk;
           return (
             <>
               {layout.sections.slice(0, gateIdx + 1).map((x, i) => renderSection(x, i))}
               <div className="relative">
                 <div className={cn('space-y-5 transition', locked && 'pointer-events-none select-none blur-[3px] opacity-60')} inert={locked || undefined} aria-hidden={locked || undefined}>
-                  {layout.sections.slice(gateIdx + 1).map((x, i) => renderSection(x, gateIdx + 1 + i))}
+                  {renderList(layout.sections.slice(gateIdx + 1), gateIdx + 1)}
                 </div>
                 {locked && (
                   <div className="absolute inset-0 z-10 flex items-start justify-center rounded-2xl bg-white/40 pt-16 backdrop-blur-[1px] dark:bg-slate-950/40">
@@ -1176,6 +1197,102 @@ function Kpi({ label, value, sub, bar }: { label: string; value: string; sub?: R
         </div>
       )}
       {sub && <div className="mt-1 text-xs">{sub}</div>}
+    </div>
+  );
+}
+
+/** Unggah foto saja (multi), tiap foto dikompres otomatis hingga maxKB. Nilai = URL dipisah baris baru. */
+function PhotoDrop({ value, onChange, maxFiles, maxKB, invalid }: { value: any; onChange: (v: string) => void; maxFiles: number; maxKB: number; invalid?: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(0);
+  const [over, setOver] = useState(false);
+  const urls = fileUrls(value);
+  const latest = useRef(urls);
+  latest.current = urls;
+  const left = maxFiles - urls.length - busy;
+  const add = async (list?: FileList | File[] | null) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    const room = maxFiles - latest.current.length - busy;
+    if (room <= 0) return toast.error(`Maksimal ${maxFiles} foto`);
+    if (files.length > room) toast.error(`Maksimal ${maxFiles} foto, hanya ${room} foto pertama yang diunggah`);
+    const take = files.slice(0, room);
+    setBusy((b) => b + take.length);
+    for (const f of take) {
+      try {
+        const small = await compressImage(f, maxKB * 1000);
+        const url = await uploadFile(small);
+        latest.current = [...latest.current, url];
+        onChange(latest.current.join('\n'));
+      } catch (e) {
+        toast.error(errMsg(e));
+      } finally {
+        setBusy((b) => b - 1);
+      }
+    }
+  };
+  const remove = (u: string) => onChange(urls.filter((x) => x !== u).join('\n'));
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {urls.map((u, i) => (
+          <div key={u} className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+            <a href={u} target="_blank" rel="noreferrer" title="Lihat foto">
+              <img src={u} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
+            </a>
+            <span className="absolute left-1.5 top-1.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-white">Foto {i + 1}</span>
+            <button
+              type="button"
+              title="Hapus foto"
+              onClick={() => remove(u)}
+              className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-red-600 shadow hover:bg-white dark:bg-slate-900/90"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+        {Array.from({ length: busy }).map((_, i) => (
+          <div key={`busy-${i}`} className="flex aspect-[4/3] flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900">
+            <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
+            Mengompres…
+          </div>
+        ))}
+        {left > 0 && (
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(false);
+              add(e.dataTransfer.files);
+            }}
+            className={cn(
+              'flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-2 text-center text-xs transition',
+              over ? 'border-brand-400 bg-brand-50 dark:bg-brand-900/20' : invalid ? 'border-red-300 bg-red-50/50 dark:border-red-900 dark:bg-red-900/10' : 'border-slate-300 bg-slate-50 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800/40',
+            )}
+          >
+            <Camera className="h-6 w-6 text-slate-400" />
+            <span className="font-semibold text-brand-700">{urls.length ? 'Tambah foto' : 'Pilih / ambil foto'}</span>
+            <span className="text-slate-400">sisa {left} dari {maxFiles}</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple={left > 1}
+              className="hidden"
+              onChange={(e) => {
+                add(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Foto saja (JPG/PNG/WEBP), maksimal {maxFiles} foto. Setiap foto dikompres otomatis hingga &lt;{maxKB} KB.
+      </p>
     </div>
   );
 }

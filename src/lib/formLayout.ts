@@ -16,6 +16,8 @@ export interface FormSection {
   kpi?: boolean;
   /** Gerbang Fee Mediator: cabang penugasan + validasi mediator (bagian di bawahnya terkunci sampai valid) */
   gate?: boolean;
+  /** Desktop (lg): bagian half yang berurutan ditampilkan berdampingan 2 kolom */
+  half?: boolean;
 }
 
 export interface SummaryLine {
@@ -130,12 +132,12 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   },
   service_activity: {
     sections: [
-      { key: 'info', title: 'Informasi Kegiatan', desc: 'Nama, kategori, dan PIC kegiatan', fields: ['__cabang', 'tanggal_deklarasi', 'nama_kegiatan', 'kategori_kegiatan', 'nama_pic', 'no_hp_pic'] },
-      { key: 'when', title: 'Jadwal & Lokasi', desc: 'Waktu pelaksanaan dan tempat kegiatan', fields: ['tanggal_mulai', 'tanggal_selesai', 'lokasi_kegiatan', 'nama_instansi_mitra'] },
+      { key: 'info', title: 'Informasi Kegiatan', desc: 'Nama, kategori, dan PIC kegiatan', fields: ['__cabang', 'tanggal_deklarasi', 'nama_kegiatan', 'kategori_kegiatan', 'nama_pic', 'no_hp_pic'], half: true },
+      { key: 'when', title: 'Jadwal & Lokasi', desc: 'Waktu pelaksanaan dan tempat kegiatan', fields: ['tanggal_mulai', 'tanggal_selesai', 'lokasi_kegiatan', 'nama_instansi_mitra'], half: true },
       { key: 'team', title: 'Tim Peserta', desc: 'Satu nama per baris: Nama - Jabatan', fields: ['tim_peserta'] },
       { key: 'kpi', title: 'Target vs Realisasi', desc: 'Pencapaian unit entry dan revenue', kpi: true, fields: ['target_unit_entry', 'actual_unit_entry', 'target_revenue', 'pendapatan_jasa', 'pendapatan_part'] },
       { key: 'items', title: 'Rincian Biaya Kegiatan', desc: 'Semua pengeluaran selama kegiatan', items: true },
-      { key: 'notes', title: 'Catatan Hasil & Lampiran', desc: 'Evaluasi kegiatan dan dokumentasi', fields: ['catatan_hasil', 'lampiran_url'] },
+      { key: 'notes', title: 'Catatan Hasil & Lampiran', desc: 'Evaluasi kegiatan; foto bukti wajib, maks 2 foto', fields: ['catatan_hasil', 'lampiran_url'] },
     ],
     itemMode: 'table',
     itemTitleField: 'keterangan',

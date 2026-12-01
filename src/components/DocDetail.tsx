@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency, formatDate } from '../lib/utils';
-import { ROLE_LABELS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { fileUrls, ROLE_LABELS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
 import { displayValue, useLookup } from './FieldInput';
 import { Button, confetti, Modal, Spinner, StatusBadge, useToast } from './ui';
 import { refreshBadges } from './Shell';
@@ -144,7 +144,17 @@ export default function DocDetail({
                 <div className="label">{f.label}</div>
                 <div className="whitespace-pre-wrap text-sm font-medium">
                   {f.type === 'file' ? (
-                    doc[f.name] ? <a href={doc[f.name]} target="_blank" rel="noreferrer" className="text-brand-700 underline">Lihat file</a> : '-'
+                    fileUrls(doc[f.name]).length ? (
+                      <span className="flex flex-wrap gap-x-3">
+                        {fileUrls(doc[f.name]).map((u, i, all) => (
+                          <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand-700 underline">
+                            {all.length > 1 ? `Lihat file ${i + 1}` : 'Lihat file'}
+                          </a>
+                        ))}
+                      </span>
+                    ) : (
+                      '-'
+                    )
                   ) : (
                     <LookupCell f={f} v={doc[f.name]} />
                   )}
