@@ -7,13 +7,15 @@ import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireImpers
 import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js';
 import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
+import { META_DEFAULT } from '../meta.js';
 import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
 
 export const router = Router();
 
 const COMPANY_DEFAULT = { name: 'Bintang Motor', logoUrl: '', address: '', phone: '' };
 /** Tampilan aplikasi: ikon header sidebar + favicon tab browser (diatur Super Admin). */
-const BRANDING_DEFAULT = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '' };
+// + meta Open Graph (judul, deskripsi, gambar) yang tampil saat link dibagikan di WhatsApp.
+export const BRANDING_DEFAULT = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '', ...META_DEFAULT };
 const UPLOAD_URL = /^\/uploads\/[\w.-]+$/;
 const cleanUploadUrl = (v: unknown) => {
   const s = String(v || '').trim();
@@ -21,7 +23,7 @@ const cleanUploadUrl = (v: unknown) => {
   if (!UPLOAD_URL.test(s)) throw new HttpError(400, 'URL gambar tidak valid, unggah ulang gambar');
   return s;
 };
-const getBranding = () => getSetting('branding', BRANDING_DEFAULT);
+export const getBranding = () => getSetting('branding', BRANDING_DEFAULT);
 
 // ------------------------------------------------------------ publik (tanpa login)
 router.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -294,6 +296,11 @@ settings.post(
       appSubtitle: String(b.appSubtitle ?? '').trim().slice(0, 80),
       iconUrl: cleanUploadUrl(b.iconUrl),
       faviconUrl: cleanUploadUrl(b.faviconUrl),
+      metaTitle: String(b.metaTitle || '').trim().slice(0, 90) || META_DEFAULT.metaTitle,
+      metaDescription: String(b.metaDescription || '').trim().replace(/\s+/g, ' ').slice(0, 200) || META_DEFAULT.metaDescription,
+      metaImageUrl: cleanUploadUrl(b.metaImageUrl),
+      metaImageWidth: b.metaImageUrl ? Math.max(0, Math.min(5000, Math.round(Number(b.metaImageWidth) || 0))) : 0,
+      metaImageHeight: b.metaImageUrl ? Math.max(0, Math.min(5000, Math.round(Number(b.metaImageHeight) || 0))) : 0,
     });
     res.json({ ok: true });
   }),
