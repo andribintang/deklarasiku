@@ -455,7 +455,7 @@ export function MediatorGate({
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200">
             <IdCard className="h-5 w-5 shrink-0" />
             <span className="min-w-0 flex-1">
-              <b>{selected.nama}</b> belum memiliki foto KTP/SIM. Wajib diunggah sebelum pengajuan dikirim.
+              <b>{selected.nama}</b> belum memiliki foto KTP/SIM. Form terkunci sampai KTP/SIM diunggah.
             </span>
             <button type="button" onClick={onUploadKtp} className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700">
               <UploadCloud className="h-3.5 w-3.5" /> Unggah KTP/SIM
