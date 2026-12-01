@@ -36,5 +36,14 @@ for (const m of MODULE_LIST) {
     }
   }
 }
+// Kolom tambahan tabel users (ditambahkan setelah tabel dibuat)
+{
+  const [cols] = await conn.query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'", [env.DB_NAME]);
+  const have = new Set((cols as any[]).map((c) => c.COLUMN_NAME));
+  if (!have.has('password_changed_at')) {
+    await conn.query('ALTER TABLE users ADD COLUMN password_changed_at DATETIME NULL AFTER last_login_at');
+    console.log('+ kolom users.password_changed_at');
+  }
+}
 await conn.end();
 console.log(`Migrasi selesai: database ${env.DB_NAME} siap. Skema ditulis ke database/schema.sql`);
