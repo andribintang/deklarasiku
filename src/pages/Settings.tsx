@@ -3,7 +3,7 @@ import { api, errMsg } from '../lib/api';
 import { cn, formatDate } from '../lib/utils';
 import DataTable from '../components/DataTable';
 import { FieldInput } from '../components/FieldInput';
-import { Button, PageHeader, useToast } from '../components/ui';
+import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 import BrandingSettings from '../components/BrandingSettings';
 import { useAuth } from '../context/AuthContext';
 
@@ -44,7 +44,7 @@ export default function Settings() {
         <h3 className="mb-3 font-semibold">WhatsApp Gateway (Fonnte)</h3>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2"><label className="label">Token Fonnte {wa.envTokenSet && <span className="normal-case text-emerald-600">(fallback dari .env tersedia)</span>}</label>
-            <input className="input font-mono" value={wa.token || ''} onChange={(e) => setWa({ ...wa, token: e.target.value })} /></div>
+            <PasswordInput className="font-mono" autoComplete="new-password" spellCheck={false} data-lpignore="true" data-1p-ignore value={wa.token || ''} onChange={(e) => setWa({ ...wa, token: e.target.value })} /></div>
           <div><label className="label">No. WA Super Admin</label><input className="input" value={wa.superPhoneNumber || ''} onChange={(e) => setWa({ ...wa, superPhoneNumber: e.target.value })} /></div>
           <div><label className="label">Jeda Kirim (detik)</label><input type="number" min={1} className="input" value={wa.sendDelaySeconds ?? 5} onChange={(e) => setWa({ ...wa, sendDelaySeconds: Number(e.target.value) })} /></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!wa.isEnabled} onChange={(e) => setWa({ ...wa, isEnabled: e.target.checked })} /> Aktifkan pengiriman WA otomatis</label>
