@@ -66,6 +66,26 @@ for (const m of MODULE_LIST) {
   }
 }
 
+// Hitung ulang total dokumen yang punya item tidak disetujui (dulu Kegiatan Servis tetap menghitungnya).
+// Hanya field hasil hitungan yang berubah yang ditulis ulang. Aman dijalankan berulang.
+for (const m of MODULE_LIST) {
+  if (!m.itemsTable || !m.compute) continue;
+  const [docs] = await conn.query(`SELECT t.* FROM ${m.table} t WHERE EXISTS (SELECT 1 FROM ${m.itemsTable} i WHERE i.parent_id = t.id AND i.is_approved = 0)`);
+  let n = 0;
+  for (const doc of docs as any[]) {
+    const [items] = await conn.query(`SELECT * FROM ${m.itemsTable} WHERE parent_id = ? ORDER BY sort_order, id`, [doc.id]);
+    const header: Record<string, any> = { ...doc };
+    m.compute(header, items as any[]);
+    const changed = m.headerFields.filter(
+      (f) => f.computed && ['money', 'number', 'percent'].includes(f.type) && header[f.name] !== undefined && Number(header[f.name]) !== Number(doc[f.name]),
+    );
+    if (!changed.length) continue;
+    await conn.query(`UPDATE ${m.table} SET ${changed.map((f) => `\`${f.name}\` = ?`).join(', ')} WHERE id = ?`, [...changed.map((f) => header[f.name]), doc.id]);
+    n++;
+  }
+  if (n) console.log(`~ ${m.table}: total ${n} dokumen dihitung ulang (item tidak disetujui dikeluarkan)`);
+}
+
 // Kolom tambahan tabel users (ditambahkan setelah tabel dibuat)
 {
   const [cols] = await conn.query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'", [env.DB_NAME]);
