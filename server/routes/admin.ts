@@ -15,7 +15,22 @@ export const router = Router();
 const COMPANY_DEFAULT = { name: 'Bintang Motor', logoUrl: '', address: '', phone: '' };
 /** Tampilan aplikasi: ikon header sidebar + favicon tab browser (diatur Super Admin). */
 // + meta Open Graph (judul, deskripsi, gambar) yang tampil saat link dibagikan di WhatsApp.
-export const BRANDING_DEFAULT = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '', ...META_DEFAULT };
+// + latar halaman login: bawaan, warna solid, gradasi 2 warna, atau gambar unggahan.
+const LOGIN_BG_DEFAULT = {
+  loginBgType: 'default',
+  loginBgColor: '#991b1b',
+  loginBgColor2: '#0f172a',
+  loginBgAngle: 135,
+  loginBgImageUrl: '',
+  loginBgOverlay: 30,
+};
+export const BRANDING_DEFAULT = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '', ...META_DEFAULT, ...LOGIN_BG_DEFAULT };
+const HEX = /^#[0-9a-f]{6}$/i;
+const cleanHex = (v: unknown, def: string) => (HEX.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : def);
+const clampInt = (v: unknown, min: number, max: number, def: number) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+};
 const UPLOAD_URL = /^\/uploads\/[\w.-]+$/;
 const cleanUploadUrl = (v: unknown) => {
   const s = String(v || '').trim();
@@ -24,6 +39,20 @@ const cleanUploadUrl = (v: unknown) => {
   return s;
 };
 export const getBranding = () => getSetting('branding', BRANDING_DEFAULT);
+
+function cleanLoginBg(b: any) {
+  const type = ['default', 'solid', 'gradient', 'image'].includes(b.loginBgType) ? b.loginBgType : 'default';
+  const img = cleanUploadUrl(b.loginBgImageUrl);
+  if (type === 'image' && !img) throw new HttpError(400, 'Unggah gambar latar login terlebih dahulu');
+  return {
+    loginBgType: type,
+    loginBgColor: cleanHex(b.loginBgColor, LOGIN_BG_DEFAULT.loginBgColor),
+    loginBgColor2: cleanHex(b.loginBgColor2, LOGIN_BG_DEFAULT.loginBgColor2),
+    loginBgAngle: clampInt(b.loginBgAngle, 0, 360, LOGIN_BG_DEFAULT.loginBgAngle),
+    loginBgImageUrl: img,
+    loginBgOverlay: clampInt(b.loginBgOverlay, 0, 80, LOGIN_BG_DEFAULT.loginBgOverlay),
+  };
+}
 
 // ------------------------------------------------------------ publik (tanpa login)
 router.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -301,6 +330,7 @@ settings.post(
       metaImageUrl: cleanUploadUrl(b.metaImageUrl),
       metaImageWidth: b.metaImageUrl ? Math.max(0, Math.min(5000, Math.round(Number(b.metaImageWidth) || 0))) : 0,
       metaImageHeight: b.metaImageUrl ? Math.max(0, Math.min(5000, Math.round(Number(b.metaImageHeight) || 0))) : 0,
+      ...cleanLoginBg(b),
     });
     res.json({ ok: true });
   }),

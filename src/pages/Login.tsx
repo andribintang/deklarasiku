@@ -2,10 +2,14 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { Button, PasswordInput } from '../components/ui';
-import { AppIcon } from '../context/BrandingContext';
+import { AppIcon, loginBgStyle, useBranding } from '../context/BrandingContext';
+import { useForceLight } from '../context/ThemeContext';
+import { Info } from 'lucide-react';
 
 export default function Login() {
   const { login, register } = useAuth();
+  const { branding } = useBranding();
+  useForceLight();
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [f, setF] = useState<Record<string, string>>({});
   const [err, setErr] = useState('');
@@ -31,8 +35,8 @@ export default function Login() {
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-gradient-to-br from-brand-800 via-brand-700 to-slate-900 p-4">
-      <div className="card w-full max-w-sm p-7">
+    <div className="flex min-h-full items-center justify-center p-4" style={loginBgStyle(branding)}>
+      <div className="card w-full max-w-sm p-7 shadow-xl">
         <div className="mb-6 text-center">
           {boot.company?.logoUrl ? (
             <img src={boot.company.logoUrl} alt="" className="mx-auto mb-2 h-14" />
@@ -49,6 +53,14 @@ export default function Login() {
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-3">
+            {mode === 'login' && (
+              <div className="flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-800">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  Untuk user lama silahkan gunakan email yang pernah digunakan dan password: <b className="font-mono">bintang123</b>
+                </span>
+              </div>
+            )}
             {mode === 'register' && (
               <>
                 <div>
