@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken } from '../auth.js';
 import { exec, one, q } from '../db.js';
-import { isBranchRole } from '../../shared/config.js';
+import { ADMIN_ROLES, isBranchRole } from '../../shared/config.js';
 
 export const router = Router();
 
@@ -101,8 +101,10 @@ router.put(
         vals.push(email);
       }
     }
-    // Cabang utama: boleh diubah sendiri. Untuk user multi-cabang, cabang utama lama diganti yang baru.
-    if (req.body.cabang_id !== undefined) {
+    // Cabang utama: hanya role admin yang boleh mengubah sendiri (user lain cukup saat onboarding, belum punya cabang).
+    // Untuk user multi-cabang, cabang utama lama diganti yang baru.
+    const canEditCabang = ADMIN_ROLES.includes(u.role) || !u.cabang_ids.length;
+    if (req.body.cabang_id !== undefined && canEditCabang) {
       const cid = Number(req.body.cabang_id) || null;
       if (!cid && isBranchRole(u.role)) throw new HttpError(400, 'Cabang wajib dipilih');
       if (cid && !(await one('SELECT id FROM cabang WHERE id = ? AND is_active = 1', [cid]))) throw new HttpError(400, 'Cabang tidak ditemukan');

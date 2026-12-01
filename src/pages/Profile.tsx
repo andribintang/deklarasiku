@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
 import { api, errMsg } from '../lib/api';
-import { isBranchRole, ROLE_LABELS } from '../../shared/config';
+import { ADMIN_ROLES, isBranchRole, ROLE_LABELS } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 
@@ -17,11 +17,12 @@ export default function Profile() {
     api.get('/public/bootstrap').then((r) => setCabangList(r.data.cabang || [])).catch(() => {});
   }, []);
   const branchRole = isBranchRole(user!.role);
+  const canEditCabang = ADMIN_ROLES.includes(user!.role) || !user!.cabang_ids.length;
   const others = (user!.cabang_names || []).filter((n) => n !== user!.cabang_name);
   const saveProfile = () => {
     if (!email.trim()) return toast.error('Email wajib diisi');
-    if (branchRole && !cabangId) return toast.error('Cabang wajib dipilih');
-    run('p', () => api.put('/auth/me', { display_name: name, phone_number: phone, email: email.trim(), cabang_id: cabangId ? Number(cabangId) : null }), 'Profil disimpan');
+    if (canEditCabang && branchRole && !cabangId) return toast.error('Cabang wajib dipilih');
+    run('p', () => api.put('/auth/me', { display_name: name, phone_number: phone, email: email.trim(), ...(canEditCabang ? { cabang_id: cabangId ? Number(cabangId) : null } : {}) }), 'Profil disimpan');
   };
   const [pw, setPw] = useState({ old_password: '', new_password: '' });
   const sig = useRef<SignatureCanvas>(null);
@@ -48,11 +49,12 @@ export default function Profile() {
         </div>
         <div>
           <label className="label">Cabang{branchRole ? '' : ' (opsional)'}</label>
-          <select className="input" value={cabangId} onChange={(e) => setCabangId(e.target.value)}>
+          <select className="input disabled:cursor-not-allowed disabled:opacity-70" disabled={!canEditCabang} value={cabangId} onChange={(e) => setCabangId(e.target.value)}>
             <option value="">{branchRole ? '- Pilih cabang -' : 'Kantor Pusat / tanpa cabang'}</option>
             {cabangList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             {user!.cabang_id && !cabangList.some((c) => c.id === user!.cabang_id) && <option value={user!.cabang_id}>{user!.cabang_name || `Cabang #${user!.cabang_id}`}</option>}
           </select>
+          {!canEditCabang && <p className="mt-1 text-xs text-slate-500">Cabang hanya bisa diubah oleh admin. Hubungi admin jika perlu pindah cabang.</p>}
           {others.length > 0 && <p className="mt-1 text-xs text-slate-500">Cabang tambahan (diatur admin): {others.join(', ')}</p>}
         </div>
         <div className="sm:col-span-2"><Button loading={busy === 'p'} onClick={saveProfile}>Simpan Profil</Button></div>
