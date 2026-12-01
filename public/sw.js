@@ -7,7 +7,7 @@ const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png'])).catch(() => {}));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/icons/icon-192.png'])).catch(() => {}));
   self.skipWaiting();
 });
 
