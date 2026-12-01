@@ -72,6 +72,7 @@ function Cell({ f, v }: { f: any; v: any }) {
 export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
   const mod = MODULES[moduleKey];
   const toast = useToast();
+  const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState<any[] | null>(null);
   const [filters, setFilters] = useState<Record<string, string>>({
@@ -166,9 +167,11 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
           <>
             <Button variant="secondary" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
             <Button variant="secondary" onClick={doExport}><Download className="h-4 w-4" /> Excel Lengkap</Button>
-            <Button onClick={() => navigate(`${mod.path}/new`)}>
-              <Plus className="h-4 w-4" /> Buat Pengajuan
-            </Button>
+            {(!mod.createRoles || (user && mod.createRoles.includes(user.role))) && (
+              <Button onClick={() => navigate(`${mod.path}/new`)}>
+                <Plus className="h-4 w-4" /> Buat Pengajuan
+              </Button>
+            )}
           </>
         }
       />

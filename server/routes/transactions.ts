@@ -1,4 +1,5 @@
 // Mesin transaksi & approval multi-tier generik untuk 6 modul.
+import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
 import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.js';
 import { exec, one, parseJson, pool, q } from '../db.js';
@@ -11,6 +12,7 @@ import {
   MODULE_LIST,
   MODULES,
   nextStatus,
+  ROLE_LABELS,
   ROLLBACK_MAX_DAYS,
   STATUS_LABELS,
   type ModuleDef,
@@ -109,6 +111,108 @@ async function nextNumber(prefix: string, cabangCode: string) {
   } finally {
     conn.release();
   }
+}
+
+/** Nomor acak unik: <PREFIX>-<KODE_CABANG>-<YYYYMMDD>-<4 digit>, dicek langsung ke database. */
+async function randomNumber(m: ModuleDef, cabangCode: string) {
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date())
+    .replace(/-/g, '');
+  for (let i = 0; i < 50; i++) {
+    const no = `${m.prefix}-${cabangCode}-${ymd}-${String(crypto.randomInt(0, 10000)).padStart(4, '0')}`;
+    if (!(await one(`SELECT 1 FROM ${m.table} WHERE \`${m.numberField}\` = ? LIMIT 1`, [no]))) return no;
+  }
+  throw new HttpError(503, 'Gagal membuat nomor pengajuan unik, silakan coba lagi');
+}
+
+async function docNumber(m: ModuleDef, cabangCode: string) {
+  return m.numberFormat === 'random' ? randomNumber(m, cabangCode) : nextNumber(m.prefix, cabangCode);
+}
+
+// ------------------------------------------------------------------ Fee Mediator: mediator & duplikasi invoice
+const normInv = (v: unknown) => String(v ?? '').trim().toUpperCase();
+
+/**
+ * Cari nomor invoice ganda: di dalam form (baris sama) dan di pengajuan lain di database
+ * (kecuali dokumen yang sedang diedit dan pengajuan REJECTED / terhapus).
+ */
+async function invoiceConflicts(items: Record<string, any>[], excludeId = 0) {
+  const rowsOf = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    const no = normInv(it.no_invoice);
+    if (no) rowsOf.set(no, [...(rowsOf.get(no) || []), i + 1]);
+  });
+  const conflicts: Record<string, any>[] = [];
+  for (const [no, rows] of rowsOf)
+    if (rows.length > 1) conflicts.push({ source: 'form', no_invoice: no, baris: rows.join(', '), no_pengajuan: 'Duplikat di form ini' });
+  if (rowsOf.size) {
+    const nos = [...rowsOf.keys()];
+    const found = await q<any>(
+      `SELECT UPPER(TRIM(i.no_invoice)) AS no_invoice, e.id, e.no_pengajuan, e.nama_mediator, e.tanggal, e.status, c.name AS cabang_name
+       FROM external_incentive_items i JOIN external_incentives e ON e.id = i.parent_id LEFT JOIN cabang c ON c.id = e.cabang_id
+       WHERE e.deleted_at IS NULL AND e.status <> 'REJECTED' AND e.id <> ? AND UPPER(TRIM(i.no_invoice)) IN (${nos.map(() => '?').join(',')})
+       ORDER BY e.id`,
+      [excludeId, ...nos],
+    );
+    for (const f of found) conflicts.push({ source: 'db', ...f, baris: (rowsOf.get(f.no_invoice) || []).join(', ') });
+  }
+  return conflicts;
+}
+
+/**
+ * Validasi khusus Fee Mediator.
+ * Draft: cabang, kecocokan mediator dengan cabang, dan duplikasi invoice.
+ * Kirim (strict): ditambah KTP/SIM mediator, alasan cash / rekening transfer, dan kelengkapan baris.
+ */
+async function mediatorGuard(header: Record<string, any>, items: Record<string, any>[], cabangId: number, excludeId: number, strict: boolean) {
+  if (!cabangId) throw new HttpError(400, 'Cabang penugasan wajib dipilih', { code: 'CABANG' });
+  if (!header.mediator_id) throw new HttpError(400, 'Nama mediator wajib dipilih dari daftar mediator cabang', { code: 'MEDIATOR' });
+  const med = await one<any>('SELECT * FROM mediators WHERE id = ?', [header.mediator_id]);
+  if (!med) throw new HttpError(400, 'Mediator tidak ditemukan di database', { code: 'MEDIATOR' });
+  if (med.cabang_id && Number(med.cabang_id) !== Number(cabangId))
+    throw new HttpError(400, `Mediator ${med.nama} tidak terdaftar di cabang penugasan ini`, { code: 'MEDIATOR' });
+  const conflicts = await invoiceConflicts(items, excludeId);
+  if (conflicts.length)
+    throw new HttpError(409, `Ditemukan ${conflicts.length} nomor invoice ganda`, { code: 'DUPLICATE_INVOICE', conflicts });
+  if (!strict) return;
+  if (!med.ktp_url && !header.ktp_url) throw new HttpError(400, `Foto KTP/SIM mediator ${med.nama} belum diunggah`, { code: 'KTP', mediator_id: med.id });
+  if (!header.ktp_url) header.ktp_url = med.ktp_url;
+  if (String(header.payment_method || '').toUpperCase() === 'CASH') {
+    if (!String(header.alasan_cash || '').trim()) throw new HttpError(400, 'Alasan kenapa CASH wajib diisi', { code: 'CASH' });
+  } else {
+    for (const [k, label] of [['bank_name', 'Nama Bank'], ['bank_account_no', 'Nomor Rekening'], ['bank_account_name', 'Nama Pemilik Rekening']])
+      if (!String(header[k] || '').trim()) throw new HttpError(400, `${label} wajib diisi untuk pembayaran TRANSFER`, { code: 'BANK' });
+  }
+  items.forEach((it, i) => {
+    if (!String(it.plat_nomor || '').trim() || !normInv(it.no_invoice)) throw new HttpError(400, `Baris ${i + 1}: Plat Nomor dan No. Invoice wajib diisi`, { code: 'ITEMS' });
+  });
+}
+
+/**
+ * Status awal saat dikirim. Bila modul mengizinkan dan pengirimnya Kabeng,
+ * tahap Kabeng dianggap disetujui (dicatat di riwayat) dan langsung lanjut ke ADH / HO.
+ */
+function submitPlan(m: ModuleDef, adhActive: boolean, user: AuthUser) {
+  const steps = activeSteps(m, adhActive);
+  const first = steps[0].status;
+  if (m.kabengAutoApprove && user.role === 'KABENG' && first === 'WAITING_KABENG')
+    return { first, status: steps[1]?.status ?? 'FINISH', autoKabeng: true };
+  return { first, status: first, autoKabeng: false };
+}
+
+async function afterSubmit(m: ModuleDef, docId: number, user: AuthUser, from: string | null, plan: ReturnType<typeof submitPlan>) {
+  await log(m, docId, user, 'SUBMIT', from, plan.first);
+  if (plan.autoKabeng) {
+    await log(m, docId, user, 'APPROVE', plan.first, plan.status, 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel');
+    if (plan.status === 'FINISH') await exec(`UPDATE ${m.table} SET finished_at = NOW() WHERE id = ?`, [docId]);
+  }
+  const doc = await loadDoc(m, docId);
+  const data = notifyData(m, doc, user);
+  await sendTrigger(m.triggers.submit, data, { ...notifyOpts(m, doc), extraRoles: m.notifyRolesOnSubmit });
+  // Tahap Kabeng terlewati: beri tahu approver berikutnya lewat trigger persetujuan Kabeng
+  const kabStep = findStep(m, plan.first);
+  if (plan.autoKabeng && kabStep?.trigger) await sendTrigger(kabStep.trigger, data, notifyOpts(m, doc));
+  return doc;
 }
 
 async function loadDoc(m: ModuleDef, id: number) {
@@ -223,15 +327,13 @@ router.get(
     const nos = String(req.query.no || '')
       .split(',')
       .map((s) => s.trim().toUpperCase())
-      .filter(Boolean);
+      .filter(Boolean)
+      .slice(0, 500);
     const exclude = Number(req.query.exclude || 0);
     if (!nos.length) return res.json({ duplicates: [] });
-    const rows = await q<any>(
-      `SELECT i.no_invoice, e.no_pengajuan, e.status FROM external_incentive_items i JOIN external_incentives e ON e.id = i.parent_id
-       WHERE e.deleted_at IS NULL AND e.status <> 'REJECTED' AND e.id <> ? AND UPPER(i.no_invoice) IN (${nos.map(() => '?').join(',')})`,
-      [exclude, ...nos],
-    );
-    res.json({ duplicates: rows });
+    // Baris dalam form dikirim berurutan, sehingga nomor baris di modal konflik sesuai tampilan
+    const conflicts = await invoiceConflicts(nos.map((no_invoice) => ({ no_invoice })), exclude);
+    res.json({ duplicates: conflicts.filter((c) => c.source === 'db') });
   }),
 );
 
@@ -352,11 +454,16 @@ router.post(
     if (!cabang) throw new HttpError(400, 'Cabang tidak ditemukan');
     if (m.key === 'cancel_invoice') await cancelInvoiceGuard(user);
 
+    if (m.createRoles && !m.createRoles.includes(user.role))
+      throw new HttpError(403, 'Pengajuan baru hanya dapat dibuat oleh ' + m.createRoles.map((r) => ROLE_LABELS[r]).join(', '));
+
     const { header, items } = await sanitize(m, req.body);
     const submitNow = m.noDraft || !!req.body?.submit;
+    if (m.key === 'mediator') await mediatorGuard(header, items, cabangId, 0, submitNow);
     if (submitNow) validate(m, header, items);
-    header[m.numberField] = await nextNumber(m.prefix, cabang.code);
-    const status = submitNow ? activeSteps(m, !!cabang.adh_approval_active)[0].status : 'DRAFT';
+    header[m.numberField] = await docNumber(m, cabang.code);
+    const plan = submitPlan(m, !!cabang.adh_approval_active, user);
+    const status = submitNow ? plan.status : 'DRAFT';
     const row: Record<string, any> = {
       ...header,
       cabang_id: cabangId,
@@ -385,9 +492,12 @@ router.post(
     } finally {
       conn.release();
     }
-    await log(m, id, user, submitNow ? 'SUBMIT' : 'CREATE', null, status);
-    const doc = await loadDoc(m, id);
-    if (submitNow) await sendTrigger(m.triggers.submit, notifyData(m, doc, user), notifyOpts(m, doc));
+    let doc;
+    if (submitNow) doc = await afterSubmit(m, id, user, null, plan);
+    else {
+      await log(m, id, user, 'CREATE', null, status);
+      doc = await loadDoc(m, id);
+    }
     res.json({ id, doc });
   }),
 );
@@ -402,6 +512,7 @@ router.put(
     if (doc.status !== 'DRAFT') throw new HttpError(400, 'Hanya dokumen DRAFT yang dapat diubah');
     if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
     const { header, items } = await sanitize(m, req.body);
+    if (m.key === 'mediator') await mediatorGuard(header, items, Number(doc.cabang_id), doc.id, false);
     const cols = Object.keys(header);
     const conn = await pool.getConnection();
     try {
@@ -445,12 +556,15 @@ router.post(
     if (doc.status !== 'DRAFT') throw new HttpError(400, 'Dokumen sudah diajukan');
     if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
     const items = await currentItems(m, doc.id);
+    if (m.key === 'mediator') {
+      await mediatorGuard(doc, items, Number(doc.cabang_id), doc.id, true);
+      if (doc.ktp_url) await exec(`UPDATE ${m.table} SET ktp_url = ? WHERE id = ?`, [doc.ktp_url, doc.id]);
+    }
     validate(m, doc, items);
-    const status = activeSteps(m, !!doc.adh_approval_active)[0].status;
+    const plan = submitPlan(m, !!doc.adh_approval_active, user);
+    const status = plan.status;
     await setStatus(m, doc.id, { status, submitted_at: new Date(), revision_notes: null, parallel_approvals: '[]' });
-    await log(m, doc.id, user, 'SUBMIT', 'DRAFT', status);
-    const fresh = await loadDoc(m, doc.id);
-    await sendTrigger(m.triggers.submit, notifyData(m, fresh, user), notifyOpts(m, fresh));
+    await afterSubmit(m, doc.id, user, 'DRAFT', plan);
     res.json({ ok: true, status });
   }),
 );

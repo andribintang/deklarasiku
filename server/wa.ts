@@ -184,7 +184,7 @@ export async function enqueueWA(to: string, message: string, trigger?: string) {
 export async function sendTrigger(
   trigger: string,
   data: Record<string, any>,
-  opts: { cabangId: number | null; submittedBy?: number | null; link?: string; title?: string },
+  opts: { cabangId: number | null; submittedBy?: number | null; link?: string; title?: string; extraRoles?: Role[] },
 ) {
   try {
     const tpl = await getTemplate(trigger);
@@ -193,6 +193,18 @@ export async function sendTrigger(
     const message = renderTemplate(tpl.content, { link: `${env.APP_URL}${opts.link || ''}`, ...data });
     const settings = await getWASettings();
     const phones = new Set<string>();
+    // Role tambahan (mis. Manager/HO/Super Admin): hanya notifikasi in-app, WA tetap mengikuti template
+    const seen = new Set(recipients.map((r) => r.id));
+    for (const r of opts.extraRoles?.length ? await resolveRecipients(opts.extraRoles, opts.cabangId) : []) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [
+        r.id,
+        opts.title || tpl.name,
+        message.split('\n').slice(0, 6).join('\n'),
+        opts.link || null,
+      ]);
+    }
     for (const r of recipients) {
       await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [
         r.id,

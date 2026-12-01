@@ -11,8 +11,10 @@ import {
   Circle,
   Copy,
   FileText,
+  Banknote,
   Landmark,
   Loader2,
+  Lock,
   Plus,
   RotateCcw,
   Save,
@@ -29,6 +31,7 @@ import { FieldInput } from '../components/FieldInput';
 import { confetti, Spinner, useToast } from '../components/ui';
 import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
+import { DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
 
 type Row = Record<string, any>;
 const NUMERIC = ['money', 'number', 'percent'];
@@ -66,6 +69,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [restored, setRestored] = useState(false);
   const [dups, setDups] = useState<any[]>([]);
   const [docNumber, setDocNumber] = useState('');
+  // Fee Mediator
+  const isMed = moduleKey === 'mediator';
+  const [mediators, setMediators] = useState<Row[]>([]);
+  const [medLoading, setMedLoading] = useState(isMed);
+  const [medText, setMedText] = useState('');
+  const [ktpFor, setKtpFor] = useState<Row | null>(null);
+  const [regOpen, setRegOpen] = useState(false);
+  const [conflicts, setConflicts] = useState<Row[] | null>(null);
   const itemFields = mod.itemFields || [];
   const gridFields = itemFields.filter((f) => !layout.hideInGrid?.includes(f.name));
   /** Desktop: semua modul memakai grid rapat ala Excel; HP: kartu per baris */
@@ -138,6 +149,64 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   useEffect(() => {
     if (!cabangId && cabangOptions.length === 1) setCabangId(String(cabangOptions[0].id));
   }, [cabangOptions, cabangId]);
+
+  // ---------- Fee Mediator: data mediator & gerbang ----------
+  useEffect(() => {
+    if (!isMed) return;
+    setMedLoading(true);
+    api
+      .get('/master/_lookup/mediators')
+      .then((r) => setMediators(r.data || []))
+      .catch(() => setMediators([]))
+      .finally(() => setMedLoading(false));
+  }, [isMed]);
+  useEffect(() => {
+    if (isMed && loaded) setMedText(String(header.nama_mediator || ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMed, loaded]);
+  /** Mediator yang terdaftar di cabang penugasan (mediator tanpa cabang = berlaku semua cabang) */
+  const medOptions = useMemo(
+    () => (cabangId ? mediators.filter((m) => !m.cabang_id || String(m.cabang_id) === String(cabangId)) : []),
+    [mediators, cabangId],
+  );
+  const selectedMed = isMed && header.mediator_id ? medOptions.find((m) => String(m.id) === String(header.mediator_id)) || null : null;
+  /** Gerbang terbuka bila mediator valid (saat data mediator masih dimuat, percayai isian yang tersimpan) */
+  const mediatorOk = !isMed || (medLoading ? !!header.mediator_id : !!selectedMed);
+  const ktpOk = !!(selectedMed?.ktp_url || (medLoading && header.ktp_url));
+  const MED_RESET: Row = { mediator_id: null, nama_mediator: '', ktp_url: '', bank_name: '', bank_account_no: '', bank_account_name: '', alamat_instansi: '' };
+  const pickMediator = (m: Row) => {
+    patchH({
+      mediator_id: m.id,
+      nama_mediator: m.nama,
+      alamat_instansi: m.alamat || '',
+      ktp_url: m.ktp_url || '',
+      bank_name: m.rekening_bank || '',
+      bank_account_no: m.rekening_nomor || '',
+      bank_account_name: m.rekening_nama || '',
+    });
+    setMedText(m.nama);
+    if (!m.ktp_url) setKtpFor(m);
+  };
+  const typeMediator = (t: string) => {
+    setMedText(t);
+    if (header.mediator_id && t !== String(header.nama_mediator || '')) patchH(MED_RESET);
+  };
+  const changeCabang = (id: string) => {
+    touch();
+    setCabangId(id);
+    const cur = mediators.find((m) => String(m.id) === String(header.mediator_id));
+    if (isMed && cur && cur.cabang_id && String(cur.cabang_id) !== String(id)) {
+      patchH(MED_RESET);
+      setMedText('');
+      toast.error(`Mediator ${cur.nama} bukan dari cabang ini, pilihan mediator di-reset`);
+    }
+  };
+  const onMediatorSaved = (m: Row) => {
+    setMediators((l) => [...l.filter((x) => String(x.id) !== String(m.id)), m]);
+    setKtpFor(null);
+    setRegOpen(false);
+    pickMediator(m);
+  };
 
   // ---------- simpan otomatis di browser ----------
   useEffect(() => {
@@ -217,18 +286,29 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   // ---------- deteksi invoice ganda (Fee Mediator) ----------
   useEffect(() => {
     if (moduleKey !== 'mediator' || !loaded) return;
-    const nos = items.map((i) => String(i.no_invoice || '').trim()).filter(Boolean);
+    const nos = items.map((i) => String(i.no_invoice || '').trim().toUpperCase()).filter(Boolean);
     if (!nos.length) return setDups([]);
-    const local = nos.filter((x, i) => nos.indexOf(x) !== i).map((x) => ({ no_invoice: x, no_pengajuan: 'baris ganda di form ini' }));
+    const local = invoiceLocalConflicts(items);
+    setDups((d) => [...local, ...d.filter((x) => x.source === 'db' && nos.includes(String(x.no_invoice)))]);
     const t = setTimeout(() => {
       api
-        .get('/tx/mediator/_check-invoice', { params: { no: nos.join(','), exclude: editId || 0 } })
-        .then((r) => setDups([...local, ...r.data.duplicates]))
+        .get('/tx/mediator/_check-invoice', { params: { no: [...new Set(nos)].join(','), exclude: editId || 0 } })
+        .then((r) => setDups([...local, ...withRows(items, r.data.duplicates || [])]))
         .catch(() => setDups(local));
-    }, 500);
+    }, 400);
     return () => clearTimeout(t);
   }, [items, moduleKey, loaded, editId]);
   const dupNos = new Set(dups.map((d) => String(d.no_invoice)));
+  /** Cek ulang duplikasi langsung ke database sebelum menyimpan */
+  const freshConflicts = async () => {
+    const nos = [...new Set(items.map((i) => String(i.no_invoice || '').trim().toUpperCase()).filter(Boolean))];
+    const local = invoiceLocalConflicts(items);
+    if (!nos.length) return local;
+    const r = await api.get('/tx/mediator/_check-invoice', { params: { no: nos.join(','), exclude: editId || 0 } });
+    const all = [...local, ...withRows(items, r.data.duplicates || [])];
+    setDups(all);
+    return all;
+  };
 
   // ---------- validasi ----------
   const fieldByName = useMemo(() => Object.fromEntries(mod.headerFields.map((f) => [f.name, f])), [mod]);
@@ -282,8 +362,41 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const lacking = layout.sections.map((sec, i) => ({ s: sec, st: states[i] })).filter((x) => x.st.req > 0 && x.st.bad > 0);
 
   // ---------- simpan ----------
+  const scrollTo = (sel: string) => setTimeout(() => document.querySelector(sel)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+  /** Validasi berurutan Fee Mediator. Draft: cabang, mediator, duplikasi. Kirim: + KTP, alasan cash, baris, rekening. */
+  const mediatorPreflight = async (submit: boolean) => {
+    if (!cabangId) {
+      setTried(true);
+      toast.error('Pilih cabang penugasan terlebih dahulu');
+      scrollTo('[data-section="gate"]');
+      return false;
+    }
+    if (!selectedMed) {
+      setTried(true);
+      scrollTo('[data-section="gate"]');
+      if (submit && medText.trim()) {
+        toast.error('Mediator belum terdaftar di cabang ini, silakan registrasi');
+        setRegOpen(true);
+      } else toast.error('Pilih mediator yang terdaftar di cabang penugasan');
+      return false;
+    }
+    if (submit && !ktpOk) {
+      toast.error('Foto KTP/SIM mediator wajib diunggah');
+      setKtpFor(selectedMed);
+      return false;
+    }
+    if (submit && String(header.payment_method || '').toUpperCase() === 'CASH' && !String(header.alasan_cash || '').trim()) {
+      setTried(true);
+      toast.error('Alasan kenapa CASH wajib diisi');
+      scrollTo('[data-section="pay"]');
+      return false;
+    }
+    return true;
+  };
+
   const save = async (submit: boolean) => {
     if (busy) return;
+    if (isMed && !(await mediatorPreflight(submit))) return;
     if (submit && errCount) {
       setTried(true);
       toast.error(`Masih ada ${errCount} isian yang perlu dilengkapi`);
@@ -295,9 +408,15 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       toast.error('Pilih cabang terlebih dahulu');
       return;
     }
-    if (dups.length && !confirm('Terdapat nomor invoice duplikat. Tetap lanjutkan?')) return;
     setBusy(submit ? 'submit' : 'draft');
     try {
+      if (isMed) {
+        const c = await freshConflicts();
+        if (c.length) {
+          setConflicts(c);
+          return;
+        }
+      }
       const payload = { cabang_id: cabangId, header, items, submit };
       let id = editId || 0;
       if (editId) {
@@ -317,8 +436,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       toast.success(submit ? 'Pengajuan berhasil dikirim' : 'Draft tersimpan');
       refreshBadges();
       navigate(`${mod.path}?id=${id}`, { replace: true });
-    } catch (e) {
-      toast.error(errMsg(e));
+    } catch (e: any) {
+      const data = e?.response?.data || {};
+      if (data.code === 'DUPLICATE_INVOICE' && Array.isArray(data.conflicts)) {
+        setConflicts(data.conflicts.map((c: Row) => (c.source === 'db' ? withRows(items, [c])[0] : c)));
+      } else {
+        if (data.code === 'KTP' && selectedMed) setKtpFor(selectedMed);
+        toast.error(errMsg(e));
+      }
     } finally {
       setBusy('');
     }
@@ -360,7 +485,11 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const steps = activeSteps(mod, !!Number(cabang?.adh_approval_active));
   const flowSteps = [
     { label: 'Anda', sub: 'mengajukan', active: true },
-    ...steps.map((st) => ({ label: st.label, sub: st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '', active: false })),
+    ...steps.map((st) => ({
+      label: st.label,
+      sub: mod.kabengAutoApprove && user?.role === 'KABENG' && st.status === 'WAITING_KABENG' ? 'otomatis (Anda)' : st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '',
+      active: false,
+    })),
     { label: 'Selesai', sub: '', active: false },
   ];
   const titleVerb = editId ? 'Ubah' : 'Buat';
@@ -371,6 +500,11 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       const err = showErr('__cabang');
       return (
         <FieldShell key={name} label="Cabang" required error={err} hint={editId ? 'Cabang tidak bisa diubah setelah dokumen dibuat' : undefined}>
+          {cabangOptions.length === 1 && String(cabangOptions[0].id) === String(cabangId) ? (
+            <div className="input flex items-center gap-2 bg-slate-50 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              <Lock className="h-3.5 w-3.5 text-slate-400" /> <span className="truncate">{cabangOptions[0].name}</span>
+            </div>
+          ) : (
           <select
             className={cn('input', err && '!border-red-400 ring-2 ring-red-100')}
             value={cabangId}
@@ -387,12 +521,40 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               </option>
             ))}
           </select>
+          )}
         </FieldShell>
       );
     }
     const f = fieldByName[name];
     if (!f || !isVisible(name)) return null;
     const err = showErr(name);
+    if (isMed && name === 'payment_method') {
+      const cur = String(header.payment_method || 'TRANSFER').toUpperCase();
+      const opt = (v: string, title: string, sub: string, Icon: typeof Landmark) => (
+        <button
+          type="button"
+          onClick={() => setH('payment_method', v)}
+          className={cn(
+            'flex flex-1 items-center gap-3 rounded-xl border-2 px-3 py-2.5 text-left transition',
+            cur === v ? 'border-brand-600 bg-brand-50 dark:bg-brand-900/20' : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900',
+          )}
+        >
+          <Icon className={cn('h-5 w-5', cur === v ? 'text-brand-700' : 'text-slate-400')} />
+          <span>
+            <span className="block text-sm font-semibold">{title}</span>
+            <span className="block text-xs text-slate-500">{sub}</span>
+          </span>
+        </button>
+      );
+      return (
+        <FieldShell key={name} label={f.label} required className="sm:col-span-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {opt('TRANSFER', 'TRANSFER', 'Ke rekening mediator (default)', Landmark)}
+            {opt('CASH', 'CASH', 'Tunai, wajib isi alasan', Banknote)}
+          </div>
+        </FieldShell>
+      );
+    }
     const wide = span || f.type === 'textarea' || f.span === 2 || f.type === 'file';
     return (
       <FieldShell key={name} label={f.label} required={isRequired(f)} auto={f.computed} error={err} className={wide ? 'sm:col-span-2' : ''}>
@@ -462,13 +624,17 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       {dups.length > 0 && (
         <div className="mx-5 mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            Nomor invoice sudah pernah diklaim:{' '}
-            {dups.map((d, i) => (
-              <span key={i} className="mr-2 font-semibold">
-                {d.no_invoice} ({d.no_pengajuan})
-              </span>
-            ))}
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">Terdeteksi nomor invoice ganda ({dups.length})</div>
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {dups.map((d, i) => (
+                <li key={i}>
+                  <b className="font-mono">{d.no_invoice}</b>
+                  {d.baris ? ` (baris ${d.baris})` : ''}
+                  {d.source === 'form' ? ' diinput lebih dari 1 baris di form ini' : ` sudah dipakai di ${d.no_pengajuan}${d.nama_mediator ? ` • ${d.nama_mediator}` : ''}${d.cabang_name ? ` • ${d.cabang_name}` : ''}`}
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       )}
@@ -580,33 +746,32 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           onClick={() => addItem()}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-white/60 py-2.5 text-sm font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50/40 hover:text-brand-700 dark:border-slate-700 dark:hover:bg-slate-800"
         >
-          <Plus className="h-4 w-4" /> Tambah baris
+          <Plus className="h-4 w-4" /> {layout.addLabel || 'Tambah baris'}
         </button>
         {<p className="mt-2 hidden text-center text-[11px] text-slate-400 md:block">Tips: tekan Enter di baris terakhir untuk menambah baris baru • Ctrl+S simpan draft</p>}
       </div>
     </div>
   );
 
-  const mediatorCard =
-    header.mediator_id ? (
-      <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-gradient-to-r from-slate-50 to-white p-4 dark:border-slate-800 dark:from-slate-800 dark:to-slate-900">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200">
-          {String(header.nama_mediator || '?').split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase()}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold">{header.nama_mediator || 'Mediator'}</div>
-          <div className="flex items-center gap-1 truncate text-xs text-slate-500">
-            <Landmark className="h-3.5 w-3.5" />
-            {header.bank_name ? `${header.bank_name} • ${header.bank_account_no || '-'} • a.n. ${header.bank_account_name || '-'}` : 'Rekening belum terdaftar di master mediator'}
-          </div>
-        </div>
-        {header.ktp_url && (
-          <a href={header.ktp_url} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-white dark:border-slate-700">
-            Lihat KTP
-          </a>
-        )}
-      </div>
-    ) : null;
+  const gateBlock = isMed ? (
+    <MediatorGate
+      cabangId={cabangId}
+      cabangOptions={cabangOptions}
+      cabangLocked={!!editId || cabangOptions.length <= 1}
+      cabangError={showErr('__cabang')}
+      onCabangChange={changeCabang}
+      options={medOptions}
+      loading={medLoading}
+      selected={selectedMed}
+      text={medText}
+      onText={typeMediator}
+      onPick={pickMediator}
+      onRegister={() => setRegOpen(true)}
+      onUploadKtp={() => selectedMed && setKtpFor(selectedMed)}
+      mediatorError={tried && !selectedMed ? 'Pilih mediator yang terdaftar di cabang penugasan' : undefined}
+      docNumber={docNumber}
+    />
+  ) : null;
 
   const kpi = (() => {
     const h = computed.h;
@@ -704,11 +869,12 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       )}
 
       <div className="space-y-5">
-          {layout.sections.map((s, i) => {
+          {(() => {
+          const renderSection = (s: FormSection, i: number) => {
             const st = states[i];
             const done = st.req > 0 && st.bad === 0;
             return (
-              <section key={s.key} className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <section key={s.key} data-section={s.key} className="overflow-visible rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 dark:border-slate-800">
                   <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold', done ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200')}>
                     {done ? <CheckCircle2 className="h-4 w-4" /> : i + 1}
@@ -719,7 +885,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   </div>
                   {s.items ? (
                     <button type="button" onClick={() => addItem()} className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-200">
-                      <Plus className="h-3.5 w-3.5" /> Tambah
+                      <Plus className="h-3.5 w-3.5" /> {layout.addLabel || 'Tambah'}
                     </button>
                   ) : st.req > 0 ? (
                     done ? (
@@ -735,17 +901,49 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   <div className="rounded-b-2xl bg-slate-100 dark:bg-slate-950/60">{itemsBlock}</div>
                 ) : (
                   <div className="rounded-b-2xl bg-slate-100 p-4 sm:p-5 dark:bg-slate-950/60">
-                    {s.mediatorCard && mediatorCard}
-                    {s.mediatorCard && String(header.payment_method || '').toUpperCase() === 'CASH' && (
-                      <div className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">Pembayaran CASH: data rekening tidak diperlukan, isi alasan pembayaran tunai.</div>
+                    {s.gate ? (
+                      gateBlock
+                    ) : (
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">{(s.fields || []).map((name) => renderField(name))}</div>
                     )}
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">{(s.fields || []).map((name) => renderField(name))}</div>
+                    {isMed && s.key === 'pay' && String(header.payment_method || '').toUpperCase() !== 'CASH' && selectedMed && !selectedMed.rekening_nomor && (
+                      <p className="mt-3 text-xs text-slate-500">Rekening belum ada di Master Mediator, isi manual di atas.</p>
+                    )}
                     {s.kpi && kpi}
                   </div>
                 )}
               </section>
             );
-          })}
+          };
+          const gateIdx = layout.sections.findIndex((x) => x.gate);
+          if (gateIdx < 0) return layout.sections.map(renderSection);
+          const locked = !mediatorOk;
+          return (
+            <>
+              {layout.sections.slice(0, gateIdx + 1).map((x, i) => renderSection(x, i))}
+              <div className="relative">
+                <div className={cn('space-y-5 transition', locked && 'pointer-events-none select-none blur-[3px] opacity-60')} inert={locked || undefined} aria-hidden={locked || undefined}>
+                  {layout.sections.slice(gateIdx + 1).map((x, i) => renderSection(x, gateIdx + 1 + i))}
+                </div>
+                {locked && (
+                  <div className="absolute inset-0 z-10 flex items-start justify-center rounded-2xl bg-white/40 pt-16 backdrop-blur-[1px] dark:bg-slate-950/40">
+                    <div className="mx-4 flex max-w-md items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700 dark:bg-brand-900/30">
+                        <Lock className="h-5 w-5" />
+                      </div>
+                      <div className="text-sm">
+                        <div className="font-semibold">Form terkunci</div>
+                        <p className="text-slate-500">
+                          {!cabangId ? 'Pilih cabang penugasan, lalu pilih' : 'Pilih'} mediator yang terdaftar di cabang ini (atau daftarkan mediator baru) untuk melanjutkan pengisian.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          );
+          })()}
       </div>
 
       {/* Footer melayang: total, kelengkapan, alur persetujuan & aksi */}
@@ -852,8 +1050,41 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           </div>
         </div>
       </div>
+
+      {isMed && (
+        <>
+          <KtpUploadModal mediator={ktpFor} onClose={() => setKtpFor(null)} onSaved={onMediatorSaved} />
+          <MediatorRegisterModal
+            open={regOpen}
+            initialName={medText}
+            cabangId={cabangId}
+            cabangName={cabang?.name}
+            onClose={() => setRegOpen(false)}
+            onSaved={onMediatorSaved}
+          />
+          <DuplicateConflictModal conflicts={conflicts} onClose={() => setConflicts(null)} />
+        </>
+      )}
     </div>
   );
+}
+
+/** Nomor invoice yang diinput lebih dari satu baris di form ini */
+function invoiceLocalConflicts(items: Row[]) {
+  const rows = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    const no = String(it.no_invoice || '').trim().toUpperCase();
+    if (no) rows.set(no, [...(rows.get(no) || []), i + 1]);
+  });
+  return [...rows].filter(([, r]) => r.length > 1).map(([no, r]) => ({ source: 'form', no_invoice: no, baris: r.join(', '), no_pengajuan: 'Duplikat di form ini' }));
+}
+/** Lengkapi hasil cek database dengan nomor baris di form */
+function withRows(items: Row[], found: Row[]) {
+  return found.map((f) => {
+    const no = String(f.no_invoice || '').trim().toUpperCase();
+    const baris = items.map((it, i) => (String(it.no_invoice || '').trim().toUpperCase() === no ? i + 1 : 0)).filter(Boolean);
+    return { ...f, source: 'db', no_invoice: no, baris: baris.join(', ') };
+  });
 }
 
 // ---------- komponen kecil ----------
