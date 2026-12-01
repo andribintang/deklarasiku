@@ -44,9 +44,13 @@ export interface FormLayout {
   visibleWhen?: Record<string, (h: H) => boolean>;
   /** Field wajib tambahan bila kondisi true */
   requiredWhen?: Record<string, (h: H) => boolean>;
+  /** Saat field item diubah (`patch`), kembalikan field lain yang ikut disesuaikan. `it` = baris setelah patch. */
+  itemPatch?: (it: H, patch: H) => H;
 }
 
 const n = (v: unknown) => Number(v) || 0;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const has = (v: unknown) => v !== null && v !== undefined && v !== '';
 const isCash = (h: H) => String(h.payment_method || '').toUpperCase() === 'CASH';
 
 export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
@@ -84,6 +88,17 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
     itemMode: 'cards',
     itemTitleField: 'description',
     itemTotalField: 'subtotal',
+    // Cost & Harga Jual bisa diketik langsung; persen terkait menyesuaikan, dan sebaliknya
+    itemPatch(it, p) {
+      const out: H = {};
+      const het = n(it.harga_het);
+      if ('harga_het' in p || 'diskon' in p) out.cost = r2(het * (1 - n(it.diskon) / 100));
+      if ('cost' in p && het && has(it.cost)) out.diskon = r2((1 - n(it.cost) / het) * 100);
+      const cost = 'cost' in out ? out.cost : n(it.cost);
+      if ('harga_het' in p || 'diskon' in p || 'cost' in p || 'up_harga' in p) out.harga_jual = r2(cost * (1 + n(it.up_harga) / 100));
+      if ('harga_jual' in p && cost && has(it.harga_jual)) out.up_harga = r2((n(it.harga_jual) / cost - 1) * 100);
+      return out;
+    },
     summary: [
       { label: 'Total Jual', get: (h) => n(h.grand_total_jual) },
       { label: 'Margin', get: (h) => n(h.grand_total_jual) - n(h.grand_total_cost) },
@@ -133,8 +148,7 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   service_activity: {
     sections: [
       { key: 'info', title: 'Informasi Kegiatan', desc: 'Nama, kategori, dan PIC kegiatan', fields: ['__cabang', 'tanggal_deklarasi', 'nama_kegiatan', 'kategori_kegiatan', 'nama_pic', 'no_hp_pic'], half: true },
-      { key: 'when', title: 'Jadwal & Lokasi', desc: 'Waktu pelaksanaan dan tempat kegiatan', fields: ['tanggal_mulai', 'tanggal_selesai', 'lokasi_kegiatan', 'nama_instansi_mitra'], half: true },
-      { key: 'team', title: 'Tim Peserta', desc: 'Satu nama per baris: Nama - Jabatan', fields: ['tim_peserta'] },
+      { key: 'when', title: 'Jadwal & Lokasi', desc: 'Waktu, tempat kegiatan, dan tim peserta', fields: ['tanggal_mulai', 'tanggal_selesai', 'lokasi_kegiatan', 'nama_instansi_mitra', 'tim_peserta'], half: true },
       { key: 'kpi', title: 'Target vs Realisasi', desc: 'Pencapaian unit entry dan revenue', kpi: true, fields: ['target_unit_entry', 'actual_unit_entry', 'target_revenue', 'pendapatan_jasa', 'pendapatan_part'] },
       { key: 'items', title: 'Rincian Biaya Kegiatan', desc: 'Semua pengeluaran selama kegiatan', items: true },
       { key: 'notes', title: 'Catatan Hasil & Lampiran', desc: 'Evaluasi kegiatan; foto bukti wajib, maks 2 foto', fields: ['catatan_hasil', 'lampiran_url'] },

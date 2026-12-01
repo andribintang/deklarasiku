@@ -34,6 +34,7 @@ import { FieldInput } from '../components/FieldInput';
 import { confetti, Spinner, useToast } from '../components/ui';
 import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
+import { VendorRegisterModal } from '../components/VendorRegisterModal';
 import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
 
 type Row = Record<string, any>;
@@ -86,6 +87,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [ktpFor, setKtpFor] = useState<Row | null>(null);
   const [regOpen, setRegOpen] = useState(false);
   const [conflicts, setConflicts] = useState<Row[] | null>(null);
+  /** Popup tambah vendor baru: field lookup vendor yang memanggil + baris item (null = header) */
+  const [vendorReg, setVendorReg] = useState<{ field: Field; idx: number | null; text: string } | null>(null);
   const itemFields = mod.itemFields || [];
   const gridFields = itemFields.filter((f) => !layout.hideInGrid?.includes(f.name));
   /** Desktop: semua modul memakai grid rapat ala Excel; HP: kartu per baris */
@@ -262,7 +265,13 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   };
   const setI = (idx: number, patch: Row) => {
     touch();
-    setItems((l) => l.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+    setItems((l) =>
+      l.map((it, i) => {
+        if (i !== idx) return it;
+        const next = { ...it, ...patch };
+        return layout.itemPatch ? { ...next, ...layout.itemPatch(next, patch) } : next;
+      }),
+    );
   };
   const addItem = (focus = true) => {
     touch();
@@ -613,10 +622,26 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             invalid={!!err}
             onChange={(v) => setH(name, v)}
             onPick={(row) => pickFill(f.fill, row, patchH)}
+            {...vendorCreate(f, null)}
           />
         )}
       </FieldShell>
     );
+  };
+
+  /** Lookup vendor: tombol "Tambah Vendor baru" di dropdown membuka popup registrasi vendor */
+  const vendorCreate = (f: Field, idx: number | null) =>
+    f.type === 'lookup' && f.lookup === 'vendors' && !f.computed
+      ? { onCreate: (text: string) => setVendorReg({ field: f, idx, text }), createLabel: 'Tambah Vendor baru' }
+      : {};
+  const onVendorSaved = (v: Row) => {
+    if (!vendorReg) return;
+    const { field, idx } = vendorReg;
+    const apply = idx === null ? patchH : (p: Row) => setI(idx, p);
+    const p: Row = { [field.name]: v.id };
+    for (const [dst, col] of Object.entries(field.fill || {})) p[dst] = v[col];
+    apply(p);
+    setVendorReg(null);
   };
 
   const itemCell = (f: Field, it: Row, idx: number, compact: boolean) => {
@@ -636,7 +661,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     const dupErr = f.name === 'no_invoice' && it.no_invoice && dupNos.has(String(it.no_invoice).trim());
     return (
       <div data-err={err ? '1' : undefined} title={err ? `${f.label} wajib diisi` : dupErr ? 'Invoice sudah pernah diklaim' : undefined}>
-        <FieldInput field={f} value={v} invalid={!!err || !!dupErr} onChange={(x) => setI(idx, { [f.name]: x })} onPick={(row) => pickFill(f.fill, row, (p) => setI(idx, p))} />
+        <FieldInput
+          field={f}
+          value={v}
+          invalid={!!err || !!dupErr}
+          onChange={(x) => setI(idx, { [f.name]: x })}
+          onPick={(row) => pickFill(f.fill, row, (p) => setI(idx, p))}
+          {...vendorCreate(f, idx)}
+        />
         {!compact && err && <div className="mt-0.5 text-[11px] text-red-600">Wajib diisi</div>}
         {!compact && dupErr && <div className="mt-0.5 text-[11px] text-red-600">Invoice sudah pernah diklaim</div>}
       </div>
@@ -1173,6 +1205,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         </div>
       </div>
 
+      <VendorRegisterModal
+        open={!!vendorReg}
+        initialName={vendorReg?.text || ''}
+        cabangId={cabangId}
+        cabangName={cabang?.name}
+        onClose={() => setVendorReg(null)}
+        onSaved={onVendorSaved}
+      />
       {isMed && (
         <>
           <KtpUploadModal mediator={ktpFor} onClose={() => setKtpFor(null)} onSaved={onMediatorSaved} />

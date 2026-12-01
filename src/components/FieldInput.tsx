@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Fuse from 'fuse.js';
-import { Paperclip, Search, Upload } from 'lucide-react';
+import { Paperclip, Plus, Search, Upload } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber } from '../lib/utils';
 import { LOOKUPS, type Field, type LookupKey } from '../../shared/config';
@@ -11,14 +11,28 @@ import { useToast } from './ui';
 const cache = new Map<string, Promise<any[]>>();
 export function useLookup(key?: LookupKey) {
   const [rows, setRows] = useState<any[]>([]);
+  const [ver, setVer] = useState(0);
+  useEffect(() => {
+    const h = () => setVer((v) => v + 1);
+    window.addEventListener('lookup-refresh', h);
+    return () => window.removeEventListener('lookup-refresh', h);
+  }, []);
   useEffect(() => {
     if (!key) return;
+    let alive = true;
     if (!cache.has(key)) cache.set(key, api.get(`/master/_lookup/${key}`).then((r) => r.data).catch(() => []));
-    cache.get(key)!.then(setRows);
-  }, [key]);
+    cache.get(key)!.then((r) => alive && setRows(r));
+    return () => {
+      alive = false;
+    };
+  }, [key, ver]);
   return rows;
 }
-export const clearLookupCache = () => cache.clear();
+/** Kosongkan cache lookup & muat ulang semua dropdown yang sedang tampil (mis. setelah tambah vendor baru) */
+export const clearLookupCache = () => {
+  cache.clear();
+  window.dispatchEvent(new Event('lookup-refresh'));
+};
 
 export function lookupLabel(key: LookupKey | undefined, rows: any[], value: unknown) {
   if (!key || value === null || value === undefined || value === '') return '';
@@ -34,6 +48,8 @@ function LookupInput({
   onPick,
   disabled,
   invalid,
+  onCreate,
+  createLabel,
 }: {
   field: Field;
   value: any;
@@ -41,6 +57,8 @@ function LookupInput({
   onPick?: (row: any) => void;
   disabled?: boolean;
   invalid?: boolean;
+  onCreate?: (text: string) => void;
+  createLabel?: string;
 }) {
   const src = LOOKUPS[field.lookup!];
   const rows = useLookup(field.lookup);
@@ -127,7 +145,7 @@ function LookupInput({
           if (!src.freeText && text !== lookupLabel(field.lookup, rows, value)) setText(lookupLabel(field.lookup, rows, value));
         }}
       />
-      {open && !disabled && results.length > 0 && pos && createPortal(
+      {open && !disabled && (results.length > 0 || !!onCreate) && pos && createPortal(
         <div
           ref={menuRef}
           style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
@@ -146,6 +164,26 @@ function LookupInput({
               {src.sub && r[src.sub] && <div className="text-xs text-slate-500">{r[src.sub]}</div>}
             </button>
           ))}
+          {onCreate && (
+            <div className="sticky bottom-0 border-t border-slate-200 bg-white p-1.5 dark:border-slate-700 dark:bg-slate-900">
+              {!results.length && text.trim() && (
+                <div className="px-2 pb-1.5 pt-0.5 text-xs text-slate-500">
+                  “{text.trim()}” belum terdaftar.
+                </div>
+              )}
+              <button
+                type="button"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 dark:bg-slate-800 dark:text-brand-300 dark:hover:bg-slate-700"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setOpen(false);
+                  onCreate(text.trim() && text !== lookupLabel(field.lookup, rows, value) ? text.trim() : '');
+                }}
+              >
+                <Plus className="h-4 w-4" /> {createLabel || 'Tambah baru'}
+              </button>
+            </div>
+          )}
         </div>,
         document.body,
       )}
@@ -153,7 +191,7 @@ function LookupInput({
   );
 }
 
-function MoneyInput({ value, onChange, disabled, invalid }: { value: any; onChange: (v: any) => void; disabled?: boolean; invalid?: boolean }) {
+function MoneyInput({ value, onChange, disabled, invalid, digits }: { value: any; onChange: (v: any) => void; disabled?: boolean; invalid?: boolean; digits?: boolean }) {
   const shown = value === '' || value === null || value === undefined ? '' : Number(value).toLocaleString('id-ID', { maximumFractionDigits: 2 });
   return (
     <div className="relative">
@@ -165,7 +203,7 @@ function MoneyInput({ value, onChange, disabled, invalid }: { value: any; onChan
         value={shown}
         placeholder="0"
         onChange={(e) => {
-          const raw = e.target.value.replace(/\./g, '').replace(',', '.').replace(/[^0-9.]/g, '');
+          const raw = digits ? e.target.value.replace(/\D/g, '') : e.target.value.replace(/\./g, '').replace(',', '.').replace(/[^0-9.]/g, '');
           onChange(raw === '' ? '' : Number(raw));
         }}
       />
@@ -217,11 +255,16 @@ export function FieldInput({
   disabled,
   options,
   invalid,
+  onCreate,
+  createLabel,
 }: {
   field: Field;
   value: any;
   onChange: (v: any) => void;
   onPick?: (row: any) => void;
+  /** Untuk lookup: tampilkan tombol "tambah baru" di dropdown (dipanggil dengan teks yang diketik) */
+  onCreate?: (text: string) => void;
+  createLabel?: string;
   disabled?: boolean;
   /** tandai merah (validasi gagal) */
   invalid?: boolean;
@@ -239,7 +282,7 @@ export function FieldInput({
   }
   switch (field.type) {
     case 'lookup':
-      return <LookupInput field={field} value={value} onChange={onChange} onPick={onPick} disabled={ro} invalid={invalid} />;
+      return <LookupInput field={field} value={value} onChange={onChange} onPick={onPick} disabled={ro} invalid={invalid} onCreate={onCreate} createLabel={createLabel} />;
     case 'textarea':
       return <textarea className={cn('input min-h-20', inv)} disabled={ro} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
     case 'select': {
@@ -260,9 +303,24 @@ export function FieldInput({
     case 'date':
       return <input type="date" className={cn('input', inv)} disabled={ro} value={value ? String(value).slice(0, 10) : ''} onChange={(e) => onChange(e.target.value)} />;
     case 'money':
-      return <MoneyInput value={value} onChange={onChange} disabled={ro} invalid={invalid} />;
+      return <MoneyInput value={value} onChange={onChange} disabled={ro} invalid={invalid} digits={field.digits} />;
     case 'number':
     case 'percent':
+      if (field.digits)
+        return (
+          <input
+            inputMode="numeric"
+            pattern="[0-9]*"
+            className={cn('input text-right tabular-nums', inv)}
+            disabled={ro}
+            value={value ?? ''}
+            placeholder="0"
+            onChange={(e) => {
+              const d = e.target.value.replace(/\D/g, '');
+              onChange(d === '' ? '' : Number(d));
+            }}
+          />
+        );
       return (
         <div className="relative">
           <input
@@ -282,10 +340,10 @@ export function FieldInput({
         <input
           className={cn('input', ro && 'bg-slate-50 text-slate-600 dark:bg-slate-800', inv)}
           disabled={ro}
-          inputMode={field.type === 'phone' ? 'tel' : undefined}
+          inputMode={field.digits ? 'numeric' : field.type === 'phone' ? 'tel' : undefined}
           placeholder={field.placeholder}
           value={value ?? ''}
-          onChange={(e) => onChange(field.uppercase ? e.target.value.toUpperCase() : e.target.value)}
+          onChange={(e) => onChange(field.digits ? e.target.value.replace(/\D/g, '') : field.uppercase ? e.target.value.toUpperCase() : e.target.value)}
         />
       );
   }

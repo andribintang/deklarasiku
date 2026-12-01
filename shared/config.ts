@@ -97,6 +97,8 @@ export interface Field {
   /** Field lama yang sudah tidak ada di form; data lama tetap tersimpan & hanya ditampilkan bila terisi */
   legacy?: boolean;
   uppercase?: boolean;
+  /** Hanya boleh diisi angka 0-9 (karakter lain dibuang saat diketik & saat disimpan) */
+  digits?: boolean;
   default?: unknown;
   placeholder?: string;
   /** Lebar kolom di grid form (1-4) */
@@ -171,6 +173,7 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 const round = (n: number) => Math.round(n * 100) / 100;
+const filled = (v: unknown) => v !== null && v !== undefined && v !== '';
 const approved = (it: Record<string, any>) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved) || it.is_approved === true;
 
 const kabeng = (trigger: string): FlowStep => ({
@@ -317,17 +320,18 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'description', label: 'Deskripsi', type: 'text', required: true },
       { name: 'harga_het', label: 'HET', type: 'money', required: true },
       { name: 'diskon', label: 'Diskon %', type: 'percent', default: 0 },
-      { name: 'cost', label: 'Cost', type: 'money', computed: true },
+      { name: 'cost', label: 'Cost', type: 'money' },
       { name: 'up_harga', label: 'Up Harga %', type: 'percent', default: 0 },
-      { name: 'harga_jual', label: 'Harga Jual', type: 'money', computed: true },
+      { name: 'harga_jual', label: 'Harga Jual', type: 'money' },
       { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
       { name: 'subtotal', label: 'Subtotal Cost', type: 'money', computed: true },
       { name: 'subtotal_jual', label: 'Subtotal Jual', type: 'money', computed: true },
     ],
     compute(h, items) {
       for (const it of items) {
-        it.cost = round(num(it.harga_het) * (1 - num(it.diskon) / 100));
-        it.harga_jual = round(num(it.cost) * (1 + num(it.up_harga) / 100));
+        // Cost & Harga Jual bisa diedit user; bila kosong dihitung dari HET - Diskon % dan Cost + Up Harga %
+        it.cost = filled(it.cost) ? round(num(it.cost)) : round(num(it.harga_het) * (1 - num(it.diskon) / 100));
+        it.harga_jual = filled(it.harga_jual) ? round(num(it.harga_jual)) : round(num(it.cost) * (1 + num(it.up_harga) / 100));
         it.subtotal = round(num(it.cost) * num(it.qty));
         it.subtotal_jual = round(num(it.harga_jual) * num(it.qty));
       }
@@ -417,20 +421,20 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     headerFields: [
       { name: 'nomor_deklarasi', label: 'Nomor Deklarasi', type: 'text', computed: true, list: true },
       { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
-      { name: 'nama_kegiatan', label: 'Nama Kegiatan', type: 'text', required: true, list: true, span: 2 },
+      { name: 'nama_kegiatan', label: 'Nama Kegiatan', type: 'text', required: true, uppercase: true, list: true, span: 2 },
       { name: 'kategori_kegiatan', label: 'Kategori Kegiatan', type: 'select', options: ['SERVICE KUNJUNG', 'BAKTI SOSIAL', 'PAMERAN', 'GATHERING', 'SERVICE GRATIS', 'LAINNYA'], required: true },
-      { name: 'nama_pic', label: 'Nama PIC', type: 'text', required: true },
-      { name: 'no_hp_pic', label: 'No. HP PIC', type: 'phone' },
+      { name: 'nama_pic', label: 'Nama PIC', type: 'text', required: true, uppercase: true },
+      { name: 'no_hp_pic', label: 'No. HP PIC', type: 'phone', digits: true, placeholder: '08xxxxxxxxxx' },
       { name: 'tanggal_mulai', label: 'Tanggal Mulai', type: 'date', required: true },
       { name: 'tanggal_selesai', label: 'Tanggal Selesai', type: 'date', required: true },
-      { name: 'lokasi_kegiatan', label: 'Lokasi Kegiatan', type: 'text', required: true },
-      { name: 'nama_instansi_mitra', label: 'Instansi Mitra', type: 'text' },
+      { name: 'lokasi_kegiatan', label: 'Lokasi Kegiatan', type: 'text', required: true, uppercase: true },
+      { name: 'nama_instansi_mitra', label: 'Instansi Mitra', type: 'text', uppercase: true },
       { name: 'tim_peserta', label: 'Tim Peserta (satu nama per baris: Nama - Jabatan)', type: 'textarea', span: 2 },
-      { name: 'target_unit_entry', label: 'Target Unit Entry', type: 'number' },
-      { name: 'actual_unit_entry', label: 'Actual Unit Entry', type: 'number', list: true },
-      { name: 'target_revenue', label: 'Target Revenue', type: 'money' },
-      { name: 'pendapatan_jasa', label: 'Pendapatan Jasa', type: 'money' },
-      { name: 'pendapatan_part', label: 'Pendapatan Part', type: 'money' },
+      { name: 'target_unit_entry', label: 'Target Unit Entry', type: 'number', digits: true },
+      { name: 'actual_unit_entry', label: 'Actual Unit Entry', type: 'number', digits: true, list: true },
+      { name: 'target_revenue', label: 'Target Revenue', type: 'money', digits: true },
+      { name: 'pendapatan_jasa', label: 'Pendapatan Jasa', type: 'money', digits: true },
+      { name: 'pendapatan_part', label: 'Pendapatan Part', type: 'money', digits: true },
       { name: 'actual_revenue', label: 'Actual Revenue', type: 'money', computed: true, list: true },
       { name: 'achievement_rate', label: 'Achievement (%)', type: 'percent', computed: true },
       { name: 'total_pengeluaran', label: 'Total Pengeluaran', type: 'money', computed: true, list: true },
