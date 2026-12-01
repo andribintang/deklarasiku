@@ -470,12 +470,13 @@ router.get(
     if (search) {
       const cols = m.headerFields.filter((f) => ['text', 'lookup'].includes(f.type)).map((f) => `t.\`${f.name}\``);
       cols.push('t.nama_admin');
+      if (!cols.includes(`t.\`${m.numberField}\``)) cols.push(`t.\`${m.numberField}\``);
       where.push(`(${cols.map((c) => `${c} LIKE ?`).join(' OR ')})`);
       params.push(...cols.map(() => `%${search}%`));
     }
     const rows = await q<any>(
       `SELECT t.*, c.name AS cabang_name, c.adh_approval_active FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id
-       WHERE ${where.join(' AND ')} ORDER BY t.id DESC LIMIT 1000`,
+       WHERE ${where.join(' AND ')} ORDER BY t.id DESC LIMIT ${Math.min(Math.max(Number(req.query.limit) || 1000, 1), 1000)}`,
       params,
     );
     for (const r of rows) {

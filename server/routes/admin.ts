@@ -109,8 +109,8 @@ router.get(
         scope: '/',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#f1f5f9',
-        theme_color: '#b91c1c',
+        background_color: '#f4f6fa',
+        theme_color: '#0f172a',
         lang: 'id',
         icons,
         shortcuts: [

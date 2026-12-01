@@ -36,6 +36,7 @@ import {
   PanelLeftOpen,
   Repeat,
   UserPlus,
+  Search,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -46,6 +47,7 @@ import { Button, Modal, Sheet, useToast } from './ui';
 import { useInstallPrompt } from '../lib/pwa';
 import ImpersonateDialog from './ImpersonateDialog';
 import { AppIcon, useBranding } from '../context/BrandingContext';
+import CommandPalette from './CommandPalette';
 
 /** Preferensi tampilan sidebar disimpan per user di perangkat ini. */
 function useStoredState<T>(key: string, initial: T) {
@@ -78,14 +80,14 @@ interface MenuItem {
 }
 const ACCENTS = {
   approval: {
-    idle: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-100 hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-500/20 dark:hover:bg-indigo-500/20',
+    idle: 'bg-indigo-400/15 text-indigo-300 ring-1 ring-inset ring-indigo-400/20 hover:bg-indigo-400/25 hover:text-indigo-200',
     active: 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25',
     bar: 'bg-indigo-500',
     tile: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
     tileActive: 'bg-indigo-600 text-white',
   },
   monitor: {
-    idle: 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-100 hover:bg-teal-100 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/20 dark:hover:bg-teal-500/20',
+    idle: 'bg-teal-400/10 text-teal-300 ring-1 ring-inset ring-teal-400/20 hover:bg-teal-400/20 hover:text-teal-200',
     active: 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-600/25',
     bar: 'bg-teal-500',
     tile: 'bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
@@ -299,6 +301,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const badges = useBadges();
   const [sheet, setSheet] = useState<null | 'menu' | 'create' | 'docs'>(null);
   const [impOpen, setImpOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const pwa = useInstallPrompt();
   const toast = useToast();
   useEffect(() => setSheet(null), [loc.pathname]);
@@ -312,6 +315,11 @@ export default function Shell({ children }: { children: ReactNode }) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setCollapsed((c) => !c);
+      }
+      // Ctrl/Cmd + K: pencarian cepat menu & dokumen
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((o) => !o);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -340,25 +348,27 @@ export default function Shell({ children }: { children: ReactNode }) {
   const isRoot = TABS_ROOT.includes(path);
   const pageTitle = path === '/' ? 'Beranda' : path === '/profile' ? 'Profil Saya' : current?.label || 'Bintang Motor';
   const docsActive = openMods.some((m) => path === m.path || path.startsWith(m.path + '/'));
+  const currentGroup = current ? visible.find((g) => g.items.includes(current))?.group : undefined;
+  const headerTitle = path === '/' ? 'Dashboard' : path === '/profile' ? 'Profil Saya' : current?.label || pageTitle;
   const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate('/'));
 
   const cabangLabel = user.cabang_name ? user.cabang_name + ((user.cabang_names?.length || 0) > 1 ? ` +${user.cabang_names!.length - 1}` : '') : 'Kantor Pusat';
   const toggleGroup = (g: string) => setClosedGroups((list) => (list.includes(g) ? list.filter((x) => x !== g) : [...list, g]));
 
   const renderNav = (mini: boolean) => (
-    <nav className={cn('flex-1 overflow-y-auto overflow-x-hidden py-4', mini ? 'space-y-2 px-2' : 'space-y-3 px-3')}>
+    <nav className={cn('sidebar-scroll flex-1 overflow-y-auto overflow-x-hidden py-4', mini ? 'space-y-2 px-2' : 'space-y-3 px-3')}>
       {visible.map((g) => {
         const closed = !mini && closedGroups.includes(g.group);
         const groupBadge = g.items.reduce((n, i) => n + badgeOf(i.badge), 0);
         return (
           <div key={g.group}>
             {mini ? (
-              <div className="mx-2 mb-2 border-t border-slate-200 first:hidden dark:border-slate-800" />
+              <div className="mx-2 mb-2 border-t border-white/10 first:hidden" />
             ) : (
               <button
                 type="button"
                 onClick={() => toggleGroup(g.group)}
-                className="group mb-1 flex w-full items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="group mb-1 flex w-full items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-300"
                 aria-expanded={!closed}
               >
                 <span className="flex-1 text-left">{g.group}</span>
@@ -386,8 +396,8 @@ export default function Shell({ children }: { children: ReactNode }) {
                             ? ac.active
                             : ac.idle
                           : isActive
-                            ? 'bg-brand-700 text-white'
-                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
+                            ? cn('nav-active bg-white/10 font-semibold text-white', mini && 'nav-mini')
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white',
                       )
                     }
                   >
@@ -433,44 +443,52 @@ export default function Shell({ children }: { children: ReactNode }) {
       {/* Sidebar desktop */}
       <aside
         className={cn(
-          'no-print hidden shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200 dark:border-slate-800 dark:bg-slate-900 lg:flex',
+          'no-print hidden shrink-0 flex-col bg-sidebar text-slate-300 shadow-[inset_-1px_0_0_rgba(255,255,255,.04)] transition-[width] duration-200 dark:bg-sidebar-dark lg:flex',
           collapsed ? 'w-[72px]' : 'w-64',
         )}
       >
         <Link
           to="/"
           title={collapsed ? branding.appName : undefined}
-          className={cn('flex items-center gap-2 border-b py-4 border-slate-200 dark:border-slate-800', collapsed ? 'justify-center px-2' : 'px-4')}
+          className={cn('flex items-center gap-2.5 border-b border-white/10 py-4', collapsed ? 'justify-center px-2' : 'px-4')}
         >
           <AppIcon />
           {!collapsed && (
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold leading-tight">{branding.appName}</div>
-              {branding.appSubtitle && <div className="truncate text-[11px] text-slate-500">{branding.appSubtitle}</div>}
+              <div className="truncate text-sm font-bold leading-tight text-white">{branding.appName}</div>
+              {branding.appSubtitle && <div className="truncate text-[11px] text-slate-400">{branding.appSubtitle}</div>}
             </div>
           )}
         </Link>
         {renderNav(collapsed)}
-        <button
-          type="button"
-          onClick={() => setCollapsed(!collapsed)}
-          title={collapsed ? 'Bentangkan menu (Ctrl+B)' : 'Ciutkan menu (Ctrl+B)'}
-          className={cn(
-            'flex items-center gap-2 border-t border-slate-200 py-3 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200',
-            collapsed ? 'justify-center px-2' : 'px-4',
+        <div className={cn('flex items-center gap-2 border-t border-white/10 py-3', collapsed ? 'justify-center px-2' : 'px-3')}>
+          {!collapsed && (
+            <Link to="/profile" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 hover:bg-white/5" title="Profil saya">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-bold text-white">{user.display_name.slice(0, 1).toUpperCase()}</span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-white">{user.display_name}</span>
+                <span className="block truncate text-[10.5px] text-slate-400">{ROLE_LABELS[user.role]}</span>
+              </span>
+            </Link>
           )}
-        >
-          {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-4 w-4" />}
-          {!collapsed && <span>Ciutkan menu</span>}
-        </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed(!collapsed)}
+            title={collapsed ? 'Bentangkan menu (Ctrl+B)' : 'Ciutkan menu (Ctrl+B)'}
+            aria-label={collapsed ? 'Bentangkan menu' : 'Ciutkan menu'}
+            className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
+          >
+            {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* App bar HP (gaya aplikasi native). Di halaman form disembunyikan karena form punya header & tombol kembali sendiri. */}
         {isForm ? (
-          <div className="no-print pt-safe shrink-0 bg-brand-700 lg:hidden" />
+          <div className="no-print pt-safe shrink-0 bg-sidebar lg:hidden" />
         ) : (
-          <header className="no-print pt-safe shrink-0 bg-gradient-to-r from-brand-800 to-brand-700 text-white shadow-md lg:hidden">
+          <header className="no-print pt-safe shrink-0 bg-gradient-to-r from-sidebar to-[#1e293b] text-white shadow-md lg:hidden dark:from-sidebar-dark dark:to-[#111a2e]">
             <div className="flex h-14 items-center gap-1 px-2">
               {isRoot ? (
                 <Link to="/" className="ml-1 mr-1 shrink-0 rounded-xl ring-1 ring-white/25">
@@ -485,6 +503,9 @@ export default function Shell({ children }: { children: ReactNode }) {
                 <div className="truncate text-[17px] font-bold leading-tight">{pageTitle}</div>
                 {isRoot && <div className="truncate text-[11px] text-white/75">{user.display_name} • {ROLE_LABELS[user.role]} • {cabangLabel}</div>}
               </div>
+              <button onClick={() => setSearchOpen(true)} className="press rounded-full p-2 hover:bg-white/10" aria-label="Cari">
+                <Search className="h-5 w-5" />
+              </button>
               <NotificationBell count={badges.notifications} mobile />
               <Link to="/profile" className="press ml-0.5 mr-1 flex h-8 w-8 items-center justify-center rounded-full bg-white text-sm font-bold text-brand-800" aria-label="Profil">
                 {user.display_name.slice(0, 1).toUpperCase()}
@@ -535,16 +556,21 @@ export default function Shell({ children }: { children: ReactNode }) {
         )}
         
         {/* Header desktop */}
-        <header className="no-print hidden items-center gap-2 border-b border-slate-200 bg-white px-5 py-2 dark:border-slate-800 dark:bg-slate-900 lg:flex">
-          <button
-            className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200 lg:inline-flex"
-            onClick={() => setCollapsed(!collapsed)}
-            title={collapsed ? 'Bentangkan menu (Ctrl+B)' : 'Ciutkan menu (Ctrl+B)'}
-            aria-label="Ciutkan / bentangkan menu"
-          >
-            {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
-          </button>
+        <header className="no-print hidden items-center gap-3 border-b border-slate-200 bg-white px-5 py-2.5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
+          <div className="min-w-0">
+            <div className="truncate text-[11px] font-medium text-slate-400">{currentGroup ? `${currentGroup} / ${headerTitle}` : headerTitle}</div>
+            <h1 className="truncate text-base font-bold leading-tight text-slate-900 dark:text-white">{headerTitle}</h1>
+          </div>
           <div className="flex-1" />
+          <button
+            onClick={() => setSearchOpen(true)}
+            className="flex w-64 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-400 transition hover:border-slate-300 hover:bg-white dark:border-slate-700 dark:bg-slate-950/40 dark:hover:border-slate-600 xl:w-80"
+            aria-label="Cari menu atau dokumen (Ctrl+K)"
+          >
+            <Search className="h-4 w-4" />
+            <span className="flex-1 truncate text-left">Cari dokumen, invoice, menu…</span>
+            <kbd className="rounded border border-slate-200 bg-white px-1.5 text-[10px] font-semibold text-slate-400 dark:border-slate-700 dark:bg-slate-900">Ctrl K</kbd>
+          </button>
           {user.role === 'SUPER_ADMIN' && !user.impersonated_by && (
             <Button variant="ghost" size="sm" onClick={() => setImpOpen(true)}>
               <Eye className="h-4 w-4" /> <span>Impersonasi</span>
@@ -564,8 +590,9 @@ export default function Shell({ children }: { children: ReactNode }) {
             {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </button>
           <NotificationBell count={badges.notifications} />
+          <div className="mx-1 h-8 w-px bg-slate-200 dark:bg-slate-700" />
           <Link to="/profile" className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-800">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-700 ring-1 ring-brand-100 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/20">
               {user.display_name.slice(0, 1).toUpperCase()}
             </div>
             <div className="max-w-[260px] text-left" title={`${user.display_name} • ${ROLE_LABELS[user.role]} • ${(user.cabang_names?.length ? user.cabang_names.join(', ') : 'Kantor Pusat')}`}>
@@ -769,6 +796,13 @@ export default function Shell({ children }: { children: ReactNode }) {
         <div className="mt-3 text-center text-[10px] text-slate-400">System Approval H2 • Bintang Motor</div>
       </Sheet>
 
+      <CommandPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        links={visible.flatMap((g) => g.items.map((i) => ({ to: i.to, label: i.label, group: g.group, icon: i.icon })))}
+        modules={openMods}
+        iconOf={iconOf}
+      />
       <ImpersonateDialog open={impOpen} onClose={() => setImpOpen(false)} currentUserId={user.impersonated_by ? user.id : undefined} />
     </div>
   );
