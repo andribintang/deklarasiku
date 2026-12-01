@@ -170,9 +170,10 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     [mediators, cabangId],
   );
   const selectedMed = isMed && header.mediator_id ? medOptions.find((m) => String(m.id) === String(header.mediator_id)) || null : null;
-  /** Gerbang terbuka bila mediator valid (saat data mediator masih dimuat, percayai isian yang tersimpan) */
-  const mediatorOk = !isMed || (medLoading ? !!header.mediator_id : !!selectedMed);
   const ktpOk = !!(selectedMed?.ktp_url || (medLoading && header.ktp_url));
+  /** Gerbang terbuka bila mediator terdaftar di cabang DAN sudah punya foto KTP/SIM
+   *  (saat data mediator masih dimuat, percayai isian yang tersimpan) */
+  const mediatorOk = !isMed || (medLoading ? !!header.mediator_id && !!header.ktp_url : !!selectedMed && ktpOk);
   const MED_RESET: Row = { mediator_id: null, nama_mediator: '', ktp_url: '', bank_name: '', bank_account_no: '', bank_account_name: '', alamat_instansi: '' };
   const pickMediator = (m: Row) => {
     patchH({
@@ -933,9 +934,19 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                       </div>
                       <div className="text-sm">
                         <div className="font-semibold">Form terkunci</div>
-                        <p className="text-slate-500">
-                          {!cabangId ? 'Pilih cabang penugasan, lalu pilih' : 'Pilih'} mediator yang terdaftar di cabang ini (atau daftarkan mediator baru) untuk melanjutkan pengisian.
-                        </p>
+                        {selectedMed && !ktpOk ? (
+                          <p className="text-slate-500">
+                            Foto KTP/SIM mediator <b>{selectedMed.nama}</b> belum diunggah.{' '}
+                            <button type="button" onClick={() => setKtpFor(selectedMed)} className="font-semibold text-brand-700 hover:underline">
+                              Unggah KTP/SIM
+                            </button>{' '}
+                            untuk melanjutkan pengisian.
+                          </p>
+                        ) : (
+                          <p className="text-slate-500">
+                            {!cabangId ? 'Pilih cabang penugasan, lalu pilih' : 'Pilih'} mediator yang terdaftar di cabang ini (atau daftarkan mediator baru) untuk melanjutkan pengisian.
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
