@@ -1,109 +1,345 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { Copy, FileText, ImageDown, Printer, Receipt, X } from 'lucide-react';
+import { toBlob } from 'html-to-image';
 import { api } from '../lib/api';
-import { formatCurrency, formatDate, statusLabel } from '../lib/utils';
-import { MODULES, ROLE_LABELS, type ModuleKey } from '../../shared/config';
+import { cn, formatCurrency, formatDate, statusLabel, terbilang } from '../lib/utils';
+import { MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { displayValue, useLookup } from '../components/FieldInput';
-import { Button, Spinner } from '../components/ui';
+import { Button, Spinner, useToast } from '../components/ui';
 
-function V({ f, v }: { f: any; v: any }) {
+function V({ f, v }: { f: Field; v: any }) {
   const rows = useLookup(f.type === 'lookup' ? f.lookup : undefined);
   return <>{displayValue(f, v, rows)}</>;
 }
 
-/** Cetak formulir resmi A4 dengan tanda tangan digital approver */
+/** Ukuran kertas yang didukung: minimal A5, maksimal A4. Ukuran dalam mm. */
+const PAPERS = {
+  A4: { label: 'A4', w: 210, h: 297, pad: 12, font: 11 },
+  A5: { label: 'A5', w: 148, h: 210, pad: 8, font: 9 },
+  A5L: { label: 'A5 Landscape', w: 210, h: 148, pad: 8, font: 10 },
+} as const;
+type PaperKey = keyof typeof PAPERS;
+
+const isEmpty = (v: any) => v === null || v === undefined || String(v).trim() === '';
+const numeric = (f: Field) => ['money', 'number', 'percent'].includes(f.type);
+
+/** Cetak formulir resmi (A5–A4) dan kwitansi Fee Mediator, plus simpan/salin sebagai PNG. */
 export default function PrintDoc() {
   const { module, id } = useParams();
+  const [sp, setSp] = useSearchParams();
+  const toast = useToast();
   const mod = MODULES[module as ModuleKey];
   const [data, setData] = useState<any>(null);
   const [company, setCompany] = useState<any>({});
+  const [paperSel, setPaperSel] = useState<PaperKey | ''>('');
+  const [busy, setBusy] = useState<'' | 'save' | 'copy'>('');
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [vw, setVw] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  const kind = module === 'mediator' && sp.get('doc') === 'kwitansi' ? 'kwitansi' : 'form';
+
   useEffect(() => {
     api.get(`/tx/${module}/${id}`).then((r) => setData(r.data));
-    api.get('/public/bootstrap').then((r) => setCompany(r.data.company));
+    api.get('/public/bootstrap').then((r) => setCompany(r.data.company || {}));
   }, [module, id]);
+
+  // Kolom & baris yang akan dicetak (dipakai juga untuk memilih ukuran kertas otomatis)
+  const layout = useMemo(() => {
+    if (!mod || !data) return null;
+    const { doc, items, logs, submitter, steps } = data;
+    const shownNames = new Set(mod.headerFields.map((f) => f.name));
+    const headers = mod.headerFields.filter((f) => {
+      if (f.name === mod.numberField || f.type === 'file') return false;
+      if (isEmpty(doc[f.name])) return false;
+      // Lookup yang namanya sudah tampil lewat field hasil "fill" (mis. mediator_id -> nama_mediator) tidak perlu dicetak dua kali
+      if (f.type === 'lookup' && f.fill && Object.entries(f.fill).some(([to, from]) => ['nama', 'name'].includes(from) && shownNames.has(to) && !isEmpty(doc[to]))) return false;
+      return true;
+    });
+    const itemCols = (mod.itemFields || []).filter((f) => f.name !== 'kategori_id');
+    const okItems = (items || []).filter((it: any) => it.is_approved);
+    const signers = [
+      { label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at },
+      ...steps.map((s: any) => {
+        const l = logs.filter((x: any) => x.action === 'APPROVE' && x.status_from === s.status);
+        const last = l.at(-1);
+        return { label: `Disetujui ${s.label}`, name: l.map((x: any) => x.user_name).join(' & '), role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label, sig: last?.signature, at: last?.created_at };
+      }),
+    ];
+    // Perkiraan tinggi (mm) di A5 untuk memilih kertas otomatis
+    const wide = (f: Field) => f.span === 2 || f.type === 'textarea';
+    const headerRows = Math.ceil((headers.filter((f) => !wide(f)).length + 2) / 2) + headers.filter(wide).reduce((s, f) => s + Math.max(1, String(data.doc[f.name]).split('\n').length), 0);
+    const estA5 = 28 + headerRows * 4.2 + (itemCols.length ? (okItems.length + 2) * 5 : 0) + Math.ceil(signers.length / 3) * 27 + 10;
+    const auto: PaperKey = kind === 'kwitansi' ? 'A5L' : itemCols.length <= 6 && estA5 <= PAPERS.A5.h - 2 * PAPERS.A5.pad ? 'A5' : 'A4';
+    return { headers, itemCols, okItems, signers, auto, wide };
+  }, [mod, data, kind]);
+
   if (!mod) return <div className="p-6">Modul tidak dikenal</div>;
-  if (!data) return <Spinner />;
-  const { doc, items, logs, submitter, steps } = data;
-  const signers = [
-    { label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at },
-    ...steps.map((s: any) => {
-      const l = logs.filter((x: any) => x.action === 'APPROVE' && x.status_from === s.status);
-      const last = l.at(-1);
-      return { label: `Disetujui ${s.label}`, name: l.map((x: any) => x.user_name).join(' & '), role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label, sig: last?.signature, at: last?.created_at };
-    }),
-  ];
+  if (!data || !layout) return <Spinner />;
+  const { doc } = data;
+  const paperKey: PaperKey = paperSel || layout.auto;
+  const paper = PAPERS[paperKey];
+  const number = doc[mod.numberField];
+  // Di layar HP halaman diperkecil agar muat tanpa geser ke samping (tidak berpengaruh saat cetak/PNG)
+  const zoom = Math.min(1, (vw - 24) / (paper.w * 3.7795));
+  const fileName = `${kind === 'kwitansi' ? 'Kwitansi' : mod.shortTitle || mod.title}_${number || id}`.replace(/[^\w.-]+/g, '_');
+
   const printIt = () => {
     api.post(`/tx/${module}/${id}/print`).catch(() => {});
     window.print();
   };
+
+  const render = () =>
+    toBlob(pageRef.current!, {
+      pixelRatio: 2,
+      backgroundColor: '#ffffff',
+      cacheBust: true,
+      // Gambar dari domain lain (mis. logo eksternal) yang gagal dimuat diganti piksel kosong agar ekspor tidak gagal
+      imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==',
+      style: { boxShadow: 'none', margin: '0' },
+    }).then((b) => {
+      if (!b) throw new Error('Gagal membuat gambar');
+      return b;
+    });
+
+  const savePng = async () => {
+    setBusy('save');
+    try {
+      const blob = await render();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileName}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast.success('Gambar PNG tersimpan');
+    } catch (e: any) {
+      toast.error(e?.message || 'Gagal menyimpan gambar');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const copyPng = async () => {
+    setBusy('copy');
+    try {
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('Browser ini belum mendukung salin gambar. Gunakan tombol Simpan PNG.');
+      // Blob dikirim sebagai Promise supaya Safari tetap menganggapnya aksi pengguna
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': render() })]);
+      toast.success('Gambar tersalin. Tempel (Ctrl+V) di WhatsApp/email.');
+    } catch (e: any) {
+      toast.error(e?.message || 'Gagal menyalin gambar');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const setKind = (k: 'form' | 'kwitansi') => {
+    setPaperSel('');
+    setSp(k === 'kwitansi' ? { doc: 'kwitansi' } : {}, { replace: true });
+  };
+
   return (
-    <div className="min-h-full bg-slate-200 py-6 print:bg-white print:py-0">
-      <div className="no-print mx-auto mb-4 flex max-w-[210mm] justify-end gap-2">
-        <Button variant="secondary" onClick={() => window.close()}>Tutup</Button>
-        <Button onClick={printIt}>Cetak / Simpan PDF</Button>
-      </div>
-      <div className="print-page mx-auto w-[210mm] bg-white p-[12mm] text-[11px] text-black shadow-lg">
-        <div className="mb-4 flex items-center justify-between border-b-2 border-black pb-3">
-          <div className="flex items-center gap-3">
-            {company.logoUrl && <img src={company.logoUrl} alt="" className="h-12" />}
-            <div>
-              <div className="text-base font-bold">{company.name || 'Bintang Motor'}</div>
-              <div>{company.address}</div>
-              <div>{company.phone}</div>
-            </div>
+    <div className="min-h-full bg-slate-200 py-4 print:bg-white print:py-0">
+      <style>{`@page { size: ${paper.w}mm ${paper.h}mm; margin: 0; } @media print { .print-zoom { zoom: 1 !important; } .print-page { width: ${paper.w}mm !important; min-height: ${paper.h}mm; } }`}</style>
+      <div className="no-print mx-auto mb-4 flex max-w-5xl flex-wrap items-center justify-end gap-2 px-3">
+        {module === 'mediator' && (
+          <div className="mr-auto inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm">
+            <button type="button" onClick={() => setKind('form')} className={cn('flex items-center gap-1 rounded-md px-3 py-1.5', kind === 'form' ? 'bg-brand-600 text-white' : 'text-slate-600')}>
+              <FileText className="h-4 w-4" /> Formulir
+            </button>
+            <button type="button" onClick={() => setKind('kwitansi')} className={cn('flex items-center gap-1 rounded-md px-3 py-1.5', kind === 'kwitansi' ? 'bg-brand-600 text-white' : 'text-slate-600')}>
+              <Receipt className="h-4 w-4" /> Kwitansi
+            </button>
           </div>
-          <div className="text-right">
-            <div className="text-sm font-bold uppercase">{mod.title}</div>
-            <div className="font-mono">{doc[mod.numberField]}</div>
-            <div>Status: <b>{statusLabel(doc.status)}</b></div>
-          </div>
-        </div>
-        <table className="mb-4 w-full">
-          <tbody>
-            <tr><td className="w-40 py-0.5">Cabang</td><td>: {doc.cabang_name}</td></tr>
-            <tr><td className="py-0.5">Pemohon</td><td>: {doc.nama_admin}</td></tr>
-            {mod.headerFields.filter((f) => f.name !== mod.numberField && f.type !== 'file').map((f) => (
-              <tr key={f.name}><td className="py-0.5 align-top">{f.label}</td><td className="whitespace-pre-wrap">: <V f={f} v={doc[f.name]} /></td></tr>
-            ))}
-          </tbody>
-        </table>
-        {mod.itemFields && (
-          <table className="mb-4 w-full border-collapse">
-            <thead>
-              <tr>
-                <th className="border border-black p-1">No</th>
-                {mod.itemFields.filter((f) => f.name !== 'kategori_id').map((f) => <th key={f.name} className="border border-black p-1">{f.label}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {items.filter((it: any) => it.is_approved).map((it: any, i: number) => (
-                <tr key={it.id}>
-                  <td className="border border-black p-1 text-center">{i + 1}</td>
-                  {mod.itemFields!.filter((f) => f.name !== 'kategori_id').map((f) => (
-                    <td key={f.name} className={`border border-black p-1 ${['money', 'number', 'percent'].includes(f.type) ? 'text-right' : ''}`}><V f={f} v={it[f.name]} /></td>
-                  ))}
-                </tr>
-              ))}
-              <tr>
-                <td colSpan={mod.itemFields.filter((f) => f.name !== 'kategori_id').length} className="border border-black p-1 text-right font-bold">TOTAL</td>
-                <td className="border border-black p-1 text-right font-bold">{formatCurrency(doc[mod.totalField])}</td>
-              </tr>
-            </tbody>
-          </table>
         )}
-        <div className="mt-8 grid gap-3" style={{ gridTemplateColumns: `repeat(${Math.min(signers.length, 5)}, 1fr)` }}>
-          {signers.map((s, i) => (
-            <div key={i} className="text-center">
-              <div className="mb-1">{s.label}</div>
-              <div className="flex h-16 items-center justify-center">{s.sig ? <img src={s.sig} alt="ttd" className="max-h-16" /> : s.name ? <span className="text-[9px] italic text-slate-500">(tanda tangan elektronik)</span> : null}</div>
-              <div className="border-t border-black pt-0.5 font-bold">{s.name || '...................'}</div>
-              <div className="text-[9px]">{s.role}</div>
-              <div className="text-[9px]">{s.at ? formatDate(s.at, true) : ''}</div>
-            </div>
-          ))}
+        <label className="flex items-center gap-1.5 text-sm text-slate-600">
+          Kertas
+          <select className="input h-9 w-auto py-1" value={paperKey} onChange={(e) => setPaperSel(e.target.value as PaperKey)}>
+            {(Object.keys(PAPERS) as PaperKey[]).map((k) => (
+              <option key={k} value={k}>{PAPERS[k].label}{k === layout.auto ? ' (otomatis)' : ''}</option>
+            ))}
+          </select>
+        </label>
+        <Button variant="secondary" onClick={() => window.close()}><X className="h-4 w-4" /> Tutup</Button>
+        <Button variant="secondary" loading={busy === 'save'} onClick={savePng}><ImageDown className="h-4 w-4" /> Simpan PNG</Button>
+        <Button variant="secondary" loading={busy === 'copy'} onClick={copyPng}><Copy className="h-4 w-4" /> Salin PNG</Button>
+        <Button onClick={printIt}><Printer className="h-4 w-4" /> Cetak / PDF</Button>
+      </div>
+      <div className="print-zoom overflow-x-auto px-3 pb-4 print:overflow-visible print:p-0" style={{ zoom }}>
+        <div
+          ref={pageRef}
+          className="print-page relative mx-auto bg-white text-black shadow-lg"
+          style={{ width: `${paper.w}mm`, minHeight: `${paper.h}mm`, padding: `${paper.pad}mm`, fontSize: `${paper.font}px`, lineHeight: 1.35 }}
+        >
+          {kind === 'kwitansi' ? (
+            <Kwitansi data={data} company={company} paper={paperKey} />
+          ) : (
+            <FormDoc mod={mod} data={data} company={company} paper={paperKey} layout={layout} />
+          )}
         </div>
-        <div className="mt-6 text-[9px] text-slate-500">Dicetak dari System Approval Bintang Motor pada {new Date().toLocaleString('id-ID')}</div>
       </div>
     </div>
+  );
+}
+
+function Kop({ company, title, number, sub }: { company: any; title: string; number?: string; sub?: React.ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center justify-between gap-3 border-b-2 border-black pb-2">
+      <div className="flex min-w-0 items-center gap-2">
+        {company.logoUrl && <img src={company.logoUrl} alt="" className="h-10 shrink-0" />}
+        <div className="min-w-0">
+          <div className="text-[1.3em] font-bold leading-tight">{company.name || 'Bintang Motor'}</div>
+          {company.address && <div className="text-[0.9em]">{company.address}</div>}
+          {company.phone && <div className="text-[0.9em]">{company.phone}</div>}
+        </div>
+      </div>
+      <div className="shrink-0 text-right">
+        <div className="text-[1.25em] font-bold uppercase leading-tight">{title}</div>
+        {number && <div className="font-mono">{number}</div>}
+        {sub}
+      </div>
+    </div>
+  );
+}
+
+function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[ModuleKey]; data: any; company: any; paper: PaperKey; layout: any }) {
+  const { doc } = data;
+  const { headers, itemCols, okItems, signers, wide } = layout;
+  const cols = paper === 'A5' ? Math.min(signers.length, 3) : Math.min(signers.length, 6);
+  const sigH = paper === 'A4' ? 'h-14' : 'h-10';
+  const Row = ({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) => (
+    <div className={cn('flex gap-1 py-[1px]', full && 'col-span-2')}>
+      <div className={cn('shrink-0 text-slate-700', full ? 'w-[17%]' : 'w-[36%]')}>{label}</div>
+      <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">: {children}</div>
+    </div>
+  );
+  const short = headers.filter((f: Field) => !wide(f));
+  const long = headers.filter((f: Field) => wide(f));
+  return (
+    <>
+      <Kop company={company} title={mod.title} number={doc[mod.numberField]} sub={<div>Status: <b>{statusLabel(doc.status)}</b></div>} />
+      <div className="mb-3 grid grid-cols-2 gap-x-5">
+        <Row label="Cabang">{doc.cabang_name}</Row>
+        <Row label="Pemohon">{doc.nama_admin}</Row>
+        {short.map((f: Field) => (
+          <Row key={f.name} label={f.label}><V f={f} v={doc[f.name]} /></Row>
+        ))}
+        {long.map((f: Field) => (
+          <Row key={f.name} label={f.label.replace(/\s*\(.*\)$/, '')} full><V f={f} v={doc[f.name]} /></Row>
+        ))}
+      </div>
+      {itemCols.length > 0 && (
+        <table className="mb-3 w-full border-collapse">
+          <thead>
+            <tr className="bg-slate-100">
+              <th className="border border-black px-1 py-0.5">No</th>
+              {itemCols.map((f: Field) => <th key={f.name} className="border border-black px-1 py-0.5">{f.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {okItems.map((it: any, i: number) => (
+              <tr key={it.id}>
+                <td className="border border-black px-1 py-0.5 text-center">{i + 1}</td>
+                {itemCols.map((f: Field) => (
+                  <td key={f.name} className={cn('border border-black px-1 py-0.5', numeric(f) && 'whitespace-nowrap text-right')}><V f={f} v={it[f.name]} /></td>
+                ))}
+              </tr>
+            ))}
+            <tr>
+              <td colSpan={itemCols.length} className="border border-black px-1 py-0.5 text-right font-bold">TOTAL</td>
+              <td className="whitespace-nowrap border border-black px-1 py-0.5 text-right font-bold">{formatCurrency(doc[mod.totalField])}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+      <div className="mt-4 grid gap-x-3 gap-y-3" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, breakInside: 'avoid' }}>
+        {signers.map((s: any, i: number) => (
+          <div key={i} className="text-center" style={{ breakInside: 'avoid' }}>
+            <div className="mb-0.5 text-[0.9em]">{s.label}</div>
+            <div className={cn('flex items-center justify-center', sigH)}>{s.sig ? <img src={s.sig} alt="ttd" className="max-h-full" /> : s.name ? <span className="text-[0.8em] italic text-slate-500">(tanda tangan elektronik)</span> : null}</div>
+            <div className="border-t border-black pt-0.5 font-bold">{s.name || '...................'}</div>
+            <div className="text-[0.8em]">{s.role}</div>
+            <div className="text-[0.8em]">{s.at ? formatDate(s.at, true) : ''}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-4 text-[0.8em] text-slate-500">Dicetak dari System Approval Bintang Motor pada {new Date().toLocaleString('id-ID')}</div>
+    </>
+  );
+}
+
+/** Kwitansi tanda terima Fee Mediator, diserahkan kepada mediator. */
+function Kwitansi({ data, company, paper }: { data: any; company: any; paper: PaperKey }) {
+  const { doc, items } = data;
+  const mod = MODULES.mediator;
+  const kategori = mod.headerFields.find((f) => f.name === 'kategori_insentif_id')!;
+  const ok = (items || []).filter((it: any) => it.is_approved);
+  const total = Number(doc.grand_total) || 0;
+  const plats = ok.map((it: any) => it.plat_nomor).filter(Boolean);
+  const platText = plats.length > 12 ? `${plats.slice(0, 12).join(', ')} dan ${plats.length - 12} unit lainnya` : plats.join(', ');
+  const final = doc.status === 'FINISH';
+  const tgl = formatDate(final ? doc.finished_at || doc.updated_at : new Date().toISOString());
+  const kota = String(doc.cabang_name || '').replace(/^(AHASS|CABANG)\s+/i, '');
+  const meterai = total >= 5_000_000;
+  const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <div className="flex gap-2 border-b border-dotted border-slate-400 py-1.5">
+      <div className="w-[24%] shrink-0 font-semibold">{label}</div>
+      <div className="min-w-0 flex-1">: {children}</div>
+    </div>
+  );
+  return (
+    <>
+      {!final && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+          <div className="-rotate-[20deg] whitespace-nowrap text-[5em] font-black uppercase tracking-widest text-red-600/10">Belum Final</div>
+        </div>
+      )}
+      <Kop company={company} title="Kwitansi" number={doc.no_pengajuan} sub={<div className="text-[0.9em]">Fee Mediator</div>} />
+      <div className={cn('mt-4', paper === 'A5' ? 'text-[1.1em]' : 'text-[1.3em]')}>
+        <Row label="Sudah terima dari">{company.name || 'Bintang Motor'}{doc.cabang_name ? ` – ${doc.cabang_name}` : ''}</Row>
+        <Row label="Uang sejumlah">
+          <span className="inline-block rounded bg-slate-100 px-2 py-0.5 font-semibold italic capitalize"># {terbilang(total)} rupiah #</span>
+        </Row>
+        <Row label="Untuk pembayaran">
+          Fee mediator{doc.kategori_insentif_id ? <> (<V f={kategori} v={doc.kategori_insentif_id} />)</> : ''} atas referensi <b>{ok.length} unit</b> kendaraan
+          {Number(doc.fee_perunit) ? ` @ ${formatCurrency(doc.fee_perunit)}` : ''}
+          {doc.lokasi_event ? `, sumber ${doc.lokasi_event}` : ''}
+          {platText && <div className="mt-0.5 text-[0.85em] text-slate-700">No. Polisi: {platText}</div>}
+        </Row>
+        <Row label="Dibayar melalui">
+          {doc.payment_method === 'CASH' ? 'Tunai' : <>Transfer {doc.bank_name} {doc.bank_account_no}{doc.bank_account_name ? ` a/n ${doc.bank_account_name}` : ''}</>}
+        </Row>
+      </div>
+      <div className={cn('mt-6 flex items-end justify-between gap-6 text-[1.15em]', paper === 'A5' && 'flex-col items-stretch')}>
+        <div className="shrink-0">
+          <div className="inline-block -skew-x-6 border-2 border-black bg-slate-100 px-4 py-2 text-[1.6em] font-bold">{formatCurrency(total)}</div>
+          <div className="mt-1 text-[0.8em] text-slate-600">Status pengajuan: <b>{statusLabel(doc.status)}</b></div>
+        </div>
+        <div className="grid flex-1 grid-cols-2 gap-4 text-center">
+          <div>
+            <div>&nbsp;</div>
+            <div>Yang Menyerahkan,</div>
+            <div className="h-20" />
+            <div className="border-t border-black pt-0.5">&nbsp;</div>
+            <div className="text-[0.85em]">Kasir / Admin Cabang</div>
+          </div>
+          <div>
+            <div>{kota ? `${kota}, ` : ''}{tgl}</div>
+            <div>Penerima,</div>
+            <div className="flex h-20 items-center justify-start">
+              {meterai && <div className="ml-1 flex h-12 w-10 items-center justify-center border border-dashed border-slate-400 text-[0.7em] leading-tight text-slate-400">Meterai<br />10.000</div>}
+            </div>
+            <div className="border-t border-black pt-0.5 font-bold uppercase">{doc.nama_mediator || '................................'}</div>
+            <div className="text-[0.85em]">Mediator</div>
+          </div>
+        </div>
+      </div>
+      <div className="mt-5 text-[0.75em] text-slate-500">Dicetak dari System Approval Bintang Motor pada {new Date().toLocaleString('id-ID')}. Kwitansi sah bila ditandatangani penerima.</div>
+    </>
   );
 }

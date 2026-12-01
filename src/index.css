@@ -37,5 +37,4 @@ body { @apply bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 
   .no-print { display: none !important; }
   body { background: white !important; color: black !important; }
   .print-page { box-shadow: none !important; border: none !important; margin: 0 !important; width: 100% !important; }
-  @page { size: A4; margin: 12mm; }
 }

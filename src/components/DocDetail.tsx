@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
+import { Check, CheckCircle2, Circle, Clock, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency, formatDate } from '../lib/utils';
 import { fileUrls, ROLE_LABELS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
@@ -247,6 +247,11 @@ export default function DocDetail({
             <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}`, '_blank')}>
               <Printer className="h-4 w-4" /> Cetak
             </Button>
+            {mod.key === 'mediator' && (
+              <Button variant="secondary" onClick={() => window.open(`/print/${mod.key}/${doc.id}?doc=kwitansi`, '_blank')}>
+                <Receipt className="h-4 w-4" /> Kwitansi
+              </Button>
+            )}
             {p.canRollback && (
               <Button variant="warning" loading={busy === 'rollback'} onClick={() => act('rollback')} title={`Maks. ${ROLLBACK_MAX_DAYS} hari`}>
                 <Undo2 className="h-4 w-4" /> Rollback

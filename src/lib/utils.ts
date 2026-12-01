@@ -46,3 +46,23 @@ export const PERIODS = [
   ['THIS_YEAR', 'Tahun Ini'],
   ['CUSTOM', 'Pilih Tanggal'],
 ];
+
+/** Angka ke kata Bahasa Indonesia (untuk kwitansi), mis. 1500000 -> "satu juta lima ratus ribu" */
+export function terbilang(n: number): string {
+  const s = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas'];
+  const f = (x: number): string => {
+    x = Math.floor(x);
+    if (x < 12) return s[x];
+    if (x < 20) return `${f(x - 10)} belas`;
+    if (x < 100) return `${f(x / 10)} puluh ${f(x % 10)}`;
+    if (x < 200) return `seratus ${f(x - 100)}`;
+    if (x < 1000) return `${f(x / 100)} ratus ${f(x % 100)}`;
+    if (x < 2000) return `seribu ${f(x - 1000)}`;
+    if (x < 1e6) return `${f(x / 1000)} ribu ${f(x % 1000)}`;
+    if (x < 1e9) return `${f(x / 1e6)} juta ${f(x % 1e6)}`;
+    if (x < 1e12) return `${f(x / 1e9)} miliar ${f(x % 1e9)}`;
+    return `${f(x / 1e12)} triliun ${f(x % 1e12)}`;
+  };
+  const v = Math.round(Math.abs(Number(n) || 0));
+  return v === 0 ? 'nol' : f(v).replace(/\s+/g, ' ').trim();
+}
