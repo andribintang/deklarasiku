@@ -25,6 +25,9 @@ import {
   Database,
   MessageSquare,
   Eye,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -33,6 +36,27 @@ import { cn, formatDate } from '../lib/utils';
 import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, ROLE_LABELS, ROLES, type Role } from '../../shared/config';
 import { Button, Modal, useToast } from './ui';
 import ImpersonateDialog from './ImpersonateDialog';
+import { AppIcon, useBranding } from '../context/BrandingContext';
+
+/** Preferensi tampilan sidebar disimpan per user di perangkat ini. */
+function useStoredState<T>(key: string, initial: T) {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? initial : (JSON.parse(raw) as T);
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(v));
+    } catch {
+      /* abaikan */
+    }
+  }, [key, v]);
+  return [v, setV] as const;
+}
 
 interface MenuItem {
   to: string;
@@ -217,7 +241,22 @@ export default function Shell({ children }: { children: ReactNode }) {
   const badges = useBadges();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [impOpen, setImpOpen] = useState(false);
+  const { branding } = useBranding();
+  const uid = user?.id ?? 'anon';
+  const [collapsed, setCollapsed] = useStoredState<boolean>(`bm_sidebar_collapsed_${uid}`, false);
+  const [closedGroups, setClosedGroups] = useStoredState<string[]>(`bm_sidebar_groups_${uid}`, []);
   useEffect(() => setMobileOpen(false), [loc.pathname]);
+  // Pintasan Ctrl/Cmd + B untuk ciutkan / bentangkan sidebar
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setCollapsed((c) => !c);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setCollapsed]);
 
   if (loc.pathname.startsWith('/print/')) return <>{children}</>;
   if (!user) return null;
@@ -225,58 +264,114 @@ export default function Shell({ children }: { children: ReactNode }) {
   const visible = MENU.map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.includes(user.role)) })).filter((g) => g.items.length);
   const badgeOf = (k?: string) => (k ? (k === 'total' ? badges.total : badges.modules[k] || 0) : 0);
 
-  const nav = (
-    <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
-      {visible.map((g) => (
-        <div key={g.group}>
-          <div className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">{g.group}</div>
-          {g.items.map((i) => (
-            <NavLink
-              key={i.to}
-              to={i.to}
-              end={i.to === '/'}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition',
-                  isActive ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                )
-              }
-            >
-              <i.icon className="h-4 w-4 shrink-0" />
-              <span className="flex-1 truncate">{i.label}</span>
-              {badgeOf(i.badge) > 0 && <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-slate-900">{badgeOf(i.badge)}</span>}
-            </NavLink>
-          ))}
-        </div>
-      ))}
+  const toggleGroup = (g: string) => setClosedGroups((list) => (list.includes(g) ? list.filter((x) => x !== g) : [...list, g]));
+
+  const renderNav = (mini: boolean) => (
+    <nav className={cn('flex-1 overflow-y-auto overflow-x-hidden py-4', mini ? 'space-y-2 px-2' : 'space-y-3 px-3')}>
+      {visible.map((g) => {
+        const closed = !mini && closedGroups.includes(g.group);
+        const groupBadge = g.items.reduce((n, i) => n + badgeOf(i.badge), 0);
+        return (
+          <div key={g.group}>
+            {mini ? (
+              <div className="mx-2 mb-2 border-t border-slate-200 first:hidden dark:border-slate-800" />
+            ) : (
+              <button
+                type="button"
+                onClick={() => toggleGroup(g.group)}
+                className="group mb-1 flex w-full items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-expanded={!closed}
+              >
+                <span className="flex-1 text-left">{g.group}</span>
+                {closed && groupBadge > 0 && <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold normal-case tracking-normal text-slate-900">{groupBadge}</span>}
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', closed && '-rotate-90')} />
+              </button>
+            )}
+            {!closed &&
+              g.items.map((i) => {
+                const n = badgeOf(i.badge);
+                return (
+                  <NavLink
+                    key={i.to}
+                    to={i.to}
+                    end={i.to === '/'}
+                    title={mini ? i.label + (n ? ` (${n})` : '') : undefined}
+                    className={({ isActive }) =>
+                      cn(
+                        'relative flex items-center rounded-lg text-sm font-medium transition',
+                        mini ? 'mb-1 justify-center p-2.5' : 'gap-2.5 px-2.5 py-2',
+                        isActive ? 'bg-brand-700 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
+                      )
+                    }
+                  >
+                    <i.icon className={cn('shrink-0', mini ? 'h-5 w-5' : 'h-4 w-4')} />
+                    {!mini && <span className="flex-1 truncate">{i.label}</span>}
+                    {n > 0 &&
+                      (mini ? (
+                        <span className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-amber-400 px-1 text-center text-[9px] font-bold leading-4 text-slate-900">{n > 99 ? '99+' : n}</span>
+                      ) : (
+                        <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-slate-900">{n}</span>
+                      ))}
+                  </NavLink>
+                );
+              })}
+          </div>
+        );
+      })}
     </nav>
   );
 
   return (
     <div className="flex h-full">
       {/* Sidebar desktop */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:flex">
-        <Link to="/" className="flex items-center gap-2 border-b border-slate-200 px-4 py-4 dark:border-slate-800">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-700 font-black text-white">BM</div>
-          <div>
-            <div className="text-sm font-bold leading-tight">Bintang Motor</div>
-            <div className="text-[11px] text-slate-500">System Approval H2</div>
-          </div>
+      <aside
+        className={cn(
+          'no-print hidden shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200 dark:border-slate-800 dark:bg-slate-900 lg:flex',
+          collapsed ? 'w-[72px]' : 'w-64',
+        )}
+      >
+        <Link
+          to="/"
+          title={collapsed ? branding.appName : undefined}
+          className={cn('flex items-center gap-2 border-b py-4 border-slate-200 dark:border-slate-800', collapsed ? 'justify-center px-2' : 'px-4')}
+        >
+          <AppIcon />
+          {!collapsed && (
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold leading-tight">{branding.appName}</div>
+              {branding.appSubtitle && <div className="truncate text-[11px] text-slate-500">{branding.appSubtitle}</div>}
+            </div>
+          )}
         </Link>
-        {nav}
+        {renderNav(collapsed)}
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          title={collapsed ? 'Bentangkan menu (Ctrl+B)' : 'Ciutkan menu (Ctrl+B)'}
+          className={cn(
+            'flex items-center gap-2 border-t border-slate-200 py-3 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200',
+            collapsed ? 'justify-center px-2' : 'px-4',
+          )}
+        >
+          {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-4 w-4" />}
+          {!collapsed && <span>Ciutkan menu</span>}
+        </button>
       </aside>
 
       {/* Drawer mobile */}
       {mobileOpen && (
         <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setMobileOpen(false)}>
           <aside className="flex h-full w-72 flex-col bg-white dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-200 p-4 dark:border-slate-800">
-              <b>Menu</b>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 p-4 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-2">
+                <AppIcon className="h-8 w-8" />
+                <b className="truncate">{branding.appName}</b>
+              </div>
               <button onClick={() => setMobileOpen(false)}>
                 <X className="h-5 w-5" />
               </button>
             </div>
-            {nav}
+            {renderNav(false)}
           </aside>
         </div>
       )}
@@ -301,6 +396,14 @@ export default function Shell({ children }: { children: ReactNode }) {
         <header className="no-print flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900 sm:px-5">
           <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Menu">
             <Menu className="h-5 w-5" />
+          </button>
+          <button
+            className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200 lg:inline-flex"
+            onClick={() => setCollapsed(!collapsed)}
+            title={collapsed ? 'Bentangkan menu (Ctrl+B)' : 'Ciutkan menu (Ctrl+B)'}
+            aria-label="Ciutkan / bentangkan menu"
+          >
+            {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
           </button>
           <div className="flex-1" />
           {user.role === 'SUPER_ADMIN' && !user.impersonated_by && (
