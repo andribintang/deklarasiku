@@ -312,6 +312,7 @@ export function FieldInput({
             placeholder="Cari halaman, mis. dashboard, fee mediator…"
             emptySelected="Belum dipilih: popup tampil di semua halaman"
             disabled={ro}
+            showSub={false}
           />
         </div>
       );

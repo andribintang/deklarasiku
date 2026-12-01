@@ -87,7 +87,7 @@ function Users() {
         const more = names.length > 2 ? names.length - 2 : 0;
         return (
           <div className="max-w-[260px] leading-tight" title={names.join(', ')}>
-            <div className="truncate">{(more ? names.slice(0, 2) : names).join(', ')}</div>
+            {names.slice(0, 2).map((n) => <div key={n} className="truncate">{n}</div>)}
             {more > 0 && <div className="text-[11px] font-medium text-brand-600 dark:text-brand-400">+{more} cabang lainnya</div>}
           </div>
         );

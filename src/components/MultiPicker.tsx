@@ -24,6 +24,7 @@ export default function MultiPicker({
   emptySelected = 'Belum ada yang dipilih',
   disabled,
   maxListHeight = 'max-h-52',
+  showSub = true,
 }: {
   items: PickItem[];
   value: (string | number)[];
@@ -32,6 +33,8 @@ export default function MultiPicker({
   emptySelected?: string;
   disabled?: boolean;
   maxListHeight?: string;
+  /** tampilkan teks sub di daftar (selalu tetap ikut dicari & muncul di tooltip) */
+  showSub?: boolean;
 }) {
   const [q, setQ] = useState('');
   const selSet = useMemo(() => new Set(value.map(String)), [value]);
@@ -123,10 +126,11 @@ export default function MultiPicker({
                     type="button"
                     className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
                     onClick={() => add(i.value)}
+                    title={i.sub ? `${i.label} (${i.sub})` : i.label}
                   >
                     <span className="h-4 w-4 shrink-0 rounded border border-slate-300 dark:border-slate-600" />
                     <span className="min-w-0 flex-1 truncate">{i.label}</span>
-                    {i.sub && <span className="shrink-0 font-mono text-[10px] text-slate-400">{i.sub}</span>}
+                    {showSub && i.sub && <span className="shrink-0 font-mono text-[10px] text-slate-400">{i.sub}</span>}
                   </button>
                 </div>
               );
