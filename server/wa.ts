@@ -39,7 +39,7 @@ const kab = (modul: string, trigger: TriggerEvent, category: string, roles: Role
   name: `${modul} - Disetujui Kabeng`,
   category,
   allowedRoles: roles,
-  content: `*${modul.toUpperCase()} DISETUJUI KABENG*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nTotal: {total}\nDisetujui: {approver}\nStatus sekarang: {status}\n\nMenunggu persetujuan Anda.${FOOT}`,
+  content: `*${modul.toUpperCase()} DISETUJUI KABENG*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nTotal: {total}\nDisetujui: {approver}\nStatus sekarang: {status}\n\nMenunggu persetujuan Anda (approval paralel, bisa langsung diproses tanpa menunggu approver lain).${FOOT}`,
 });
 const fin = (modul: string, trigger: TriggerEvent, category: string): Tpl => ({
   trigger,
@@ -61,7 +61,7 @@ export const FALLBACK_TEMPLATES: Tpl[] = [
     trigger: 'KABENG_APPROVE',
     name: 'Cancel Invoice - Disetujui Kabeng',
     category: 'Cancel Invoice',
-    allowedRoles: ['ADH', 'HO_ADMIN', 'KOORDINATOR_HO'],
+    allowedRoles: ['ADH', 'HO_ADMIN', 'KOORDINATOR_HO', 'SERVICE_MANAGER'],
     content: `*CANCEL INVOICE DISETUJUI KABENG*\n\nNo Invoice: {no_invoice}\nCabang: {cabang}\nNominal: {total}\nStatus: {status}${FOOT}`,
   },
   {
@@ -85,13 +85,13 @@ export const FALLBACK_TEMPLATES: Tpl[] = [
   kab('Jasa Pihak Ke-3', 'THIRD_PARTY_KABENG_APPROVE', 'Jasa Pihak Ke-3', ['ADH', 'SERVICE_MANAGER']),
   fin('Jasa Pihak Ke-3', 'THIRD_PARTY_FINISH', 'Jasa Pihak Ke-3'),
   sub('Fee Mediator', 'MEDIATOR_SUBMIT', 'Fee Mediator'),
-  kab('Fee Mediator', 'MEDIATOR_KABENG_APPROVE', 'Fee Mediator', ['ADH', 'SERVICE_MANAGER']),
+  kab('Fee Mediator', 'MEDIATOR_KABENG_APPROVE', 'Fee Mediator', ['ADH', 'SERVICE_MANAGER', 'OPERATIONAL_MANAGER', 'FINANCE_MANAGER']),
   fin('Fee Mediator', 'MEDIATOR_FINISH', 'Fee Mediator'),
   sub('Pembelian Spare Part', 'SPAREPART_SUBMIT', 'Spare Part'),
   kab('Pembelian Spare Part', 'SPAREPART_KABENG_APPROVE', 'Spare Part', ['ADH', 'KOORDINATOR_HO', 'SERVICE_MANAGER']),
   fin('Pembelian Spare Part', 'SPAREPART_FINISH', 'Spare Part'),
   sub('Kegiatan Servis', 'SERVICE_ACTIVITY_SUBMIT', 'Kegiatan Servis'),
-  kab('Kegiatan Servis', 'SERVICE_ACTIVITY_KABENG_APPROVE', 'Kegiatan Servis', ['ADH', 'SERVICE_MANAGER']),
+  kab('Kegiatan Servis', 'SERVICE_ACTIVITY_KABENG_APPROVE', 'Kegiatan Servis', ['ADH', 'SERVICE_MANAGER', 'FINANCE_MANAGER']),
   {
     trigger: 'SERVICE_ACTIVITY_HO_APPROVE',
     name: 'Kegiatan Servis - Disetujui Service Manager',
@@ -184,12 +184,21 @@ export async function enqueueWA(to: string, message: string, trigger?: string) {
 export async function sendTrigger(
   trigger: string,
   data: Record<string, any>,
-  opts: { cabangId: number | null; submittedBy?: number | null; link?: string; title?: string; extraRoles?: Role[] },
+  opts: {
+    cabangId: number | null;
+    submittedBy?: number | null;
+    link?: string;
+    title?: string;
+    extraRoles?: Role[];
+    /** Role penerima tambahan (WA + in-app), mis. semua approver paralel setelah Kabeng menyetujui */
+    roles?: Role[];
+  },
 ) {
   try {
     const tpl = await getTemplate(trigger);
     if (!tpl) return;
-    const recipients = await resolveRecipients(tpl.allowedRoles, opts.cabangId, opts.submittedBy);
+    const roles = [...new Set([...tpl.allowedRoles, ...(opts.roles || [])])];
+    const recipients = await resolveRecipients(roles, opts.cabangId, opts.submittedBy);
     const message = renderTemplate(tpl.content, { link: `${env.APP_URL}${opts.link || ''}`, ...data });
     const settings = await getWASettings();
     const phones = new Set<string>();

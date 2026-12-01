@@ -4,14 +4,22 @@ import { Router, type Request } from 'express';
 import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.js';
 import { exec, one, parseJson, pool, q } from '../db.js';
 import {
+  actionableSteps,
   activeSteps,
   canActOnStep,
   findStep,
   isBranchRole,
+  legacyApprovals,
   LOOKUPS,
   MODULE_LIST,
   MODULES,
-  nextStatus,
+  PARALLEL_STATUS,
+  parallelSteps,
+  pendingSteps,
+  statusesForRole,
+  stepTokens,
+  type FlowStep,
+  type Role,
   ROLE_LABELS,
   ROLLBACK_MAX_DAYS,
   STATUS_LABELS,
@@ -188,15 +196,30 @@ async function mediatorGuard(header: Record<string, any>, items: Record<string, 
   });
 }
 
+/** Status setelah tahap Kepala Bengkel disetujui: approval paralel, atau selesai bila tidak ada tahap lanjutan. */
+function afterKabengStatus(m: ModuleDef, adhActive: boolean) {
+  return parallelSteps(m, adhActive).length ? PARALLEL_STATUS : 'FINISH';
+}
+
+/**
+ * Role approver tahap paralel, untuk diberi notifikasi bersamaan setelah Kabeng menyetujui.
+ * Tahap dengan beberapa role alternatif (mis. Service Manager / Manager) cukup role utamanya;
+ * tahap `parallel` (semua role wajib) mengikutsertakan semua role.
+ */
+function approverRoles(steps: FlowStep[]): Role[] {
+  return [...new Set(steps.flatMap((s) => (s.parallel ? s.roles : s.roles.slice(0, 1))))];
+}
+const parallelApproverRoles = (m: ModuleDef, adhActive: boolean) => approverRoles(parallelSteps(m, adhActive));
+
 /**
  * Status awal saat dikirim. Bila modul mengizinkan dan pengirimnya Kabeng,
- * tahap Kabeng dianggap disetujui (dicatat di riwayat) dan langsung lanjut ke ADH / HO.
+ * tahap Kabeng dianggap disetujui (dicatat di riwayat) dan langsung lanjut ke approval paralel.
  */
 function submitPlan(m: ModuleDef, adhActive: boolean, user: AuthUser) {
   const steps = activeSteps(m, adhActive);
   const first = steps[0].status;
   if (m.kabengAutoApprove && user.role === 'KABENG' && first === 'WAITING_KABENG')
-    return { first, status: steps[1]?.status ?? 'FINISH', autoKabeng: true };
+    return { first, status: afterKabengStatus(m, adhActive), autoKabeng: true };
   return { first, status: first, autoKabeng: false };
 }
 
@@ -211,7 +234,8 @@ async function afterSubmit(m: ModuleDef, docId: number, user: AuthUser, from: st
   await sendTrigger(m.triggers.submit, data, { ...notifyOpts(m, doc), extraRoles: m.notifyRolesOnSubmit });
   // Tahap Kabeng terlewati: beri tahu approver berikutnya lewat trigger persetujuan Kabeng
   const kabStep = findStep(m, plan.first);
-  if (plan.autoKabeng && kabStep?.trigger) await sendTrigger(kabStep.trigger, data, notifyOpts(m, doc));
+  if (plan.autoKabeng && kabStep?.trigger)
+    await sendTrigger(kabStep.trigger, data, { ...notifyOpts(m, doc), roles: parallelApproverRoles(m, !!doc.adh_approval_active) });
   return doc;
 }
 
@@ -288,7 +312,7 @@ async function cancelInvoiceGuard(user: AuthUser) {
 // ------------------------------------------------------------------ badges & approval center
 export async function actionRequired(user: AuthUser, m: ModuleDef) {
   if (m.deniedRoles?.includes(user.role)) return [];
-  const statuses = m.steps.filter((s) => s.roles.includes(user.role)).map((s) => s.status);
+  const statuses = statusesForRole(m, user.role);
   if (!statuses.length) return [];
   const [scope, sp] = branchScope(user, 't.cabang_id');
   const rows = await q<any>(
@@ -425,6 +449,7 @@ router.get(
         canEdit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
         canSubmit: doc.status === 'DRAFT' && (doc.submitted_by === user.id || user.role === 'SUPER_ADMIN'),
         canApprove: canActOnStep(m, doc, user, { allowSuperAdmin: true }),
+        approveAs: actionableSteps(m, doc, user, { allowSuperAdmin: true }).map((s) => s.label),
         itemVerification: !!step?.itemVerification && canActOnStep(m, doc, user, { allowSuperAdmin: true }),
         canRollback:
           user.role === 'SUPER_ADMIN' && doc.status !== 'DRAFT' && logs.length > 1 && daysSince <= ROLLBACK_MAX_DAYS,
@@ -576,12 +601,57 @@ router.post(
     const m = getModule(req.params.module);
     const user = req.user!;
     const doc = await loadDoc(m, Number(req.params.id));
-    if (!canActOnStep(m, doc, user, { allowSuperAdmin: true }))
-      throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
-    const step = findStep(m, doc.status)!;
+    const acts = actionableSteps(m, doc, user, { allowSuperAdmin: true });
+    if (!acts.length) throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
     const notes: string | undefined = req.body?.notes;
+    const adhActive = !!doc.adh_approval_active;
 
-    // Verifikasi item per baris (Kabeng)
+    // Tahap paralel setelah Kabeng: siapa pun yang berwenang boleh menyetujui lebih dulu / bersamaan
+    if (doc.status === PARALLEL_STATUS) {
+      // Kunci baris agar dua approver yang menyetujui bersamaan tidak saling menimpa
+      const conn = await pool.getConnection();
+      let to = PARALLEL_STATUS;
+      let remaining: FlowStep[] = [];
+      try {
+        await conn.beginTransaction();
+        const [rows]: any = await conn.query(`SELECT status, parallel_approvals FROM ${m.table} WHERE id = ? FOR UPDATE`, [doc.id]);
+        const cur = rows[0];
+        const curApprovals = parseJson<string[]>(cur?.parallel_approvals, []);
+        const fresh = { ...doc, status: cur?.status, parallel_approvals: curApprovals };
+        const now = actionableSteps(m, fresh, user, { allowSuperAdmin: true });
+        if (cur?.status !== PARALLEL_STATUS || !now.length) throw new HttpError(409, 'Dokumen sudah diproses approver lain, silakan muat ulang');
+        acts.splice(0, acts.length, ...now);
+        const done = new Set<string>(curApprovals);
+        for (const s of acts) {
+          if (user.role === 'SUPER_ADMIN' || !s.parallel) stepTokens(s).forEach((t) => done.add(t));
+          else done.add(`${s.status}:${user.role}`);
+        }
+        const approvals = [...done];
+        remaining = pendingSteps(m, { ...doc, parallel_approvals: approvals });
+        to = remaining.length ? PARALLEL_STATUS : 'FINISH';
+        await conn.query(`UPDATE ${m.table} SET status = ?, parallel_approvals = ?, finished_at = ?, last_action_at = NOW() WHERE id = ?`, [
+          to,
+          JSON.stringify(approvals),
+          to === 'FINISH' ? new Date() : null,
+          doc.id,
+        ]);
+        await conn.commit();
+      } catch (e) {
+        await conn.rollback();
+        throw e;
+      } finally {
+        conn.release();
+      }
+      for (const s of acts) await log(m, doc.id, user, 'APPROVE', s.status, to, notes);
+      if (to === 'FINISH') {
+        const fresh = await loadDoc(m, doc.id);
+        await sendTrigger(m.triggers.finish, notifyData(m, fresh, user, notes), notifyOpts(m, fresh));
+      }
+      return res.json({ ok: true, status: to, waiting: remaining.map((s) => s.label) });
+    }
+
+    // Tahap Kepala Bengkel (berjenjang)
+    const step = acts[0];
     const itemApprovals: Record<string, boolean> | undefined = req.body?.item_approvals;
     if (step.itemVerification && itemApprovals && m.itemsTable) {
       const items = await currentItems(m, doc.id);
@@ -595,30 +665,27 @@ router.post(
       if (Object.keys(totals).length) await setStatus(m, doc.id, totals);
     }
 
-    // Approval paralel: tunggu semua role
-    if (step.parallel) {
-      const done = new Set<string>(doc.parallel_approvals || []);
-      if (user.role === 'SUPER_ADMIN') step.roles.forEach((r) => done.add(r));
-      else done.add(user.role);
-      if (!step.roles.every((r) => done.has(r))) {
-        await setStatus(m, doc.id, { parallel_approvals: JSON.stringify([...done]) });
-        await log(m, doc.id, user, 'APPROVE', doc.status, doc.status, notes);
-        return res.json({ ok: true, status: doc.status, waiting: step.roles.filter((r) => !done.has(r)) });
-      }
+    // Dokumen lama yang masih di status berjenjang (sebelum migrasi): lanjutkan sebagai paralel
+    const first = activeSteps(m, adhActive)[0];
+    let approvals: string[] = [];
+    if (step.status !== first?.status) {
+      approvals = [...legacyApprovals(m, adhActive, step.status, doc.parallel_approvals || []), ...stepTokens(step)];
     }
-
-    const to = nextStatus(m, doc.status, !!doc.adh_approval_active);
+    const remaining = pendingSteps(m, { ...doc, parallel_approvals: approvals });
+    const to = remaining.length ? PARALLEL_STATUS : 'FINISH';
     await setStatus(m, doc.id, {
       status: to,
-      parallel_approvals: '[]',
+      parallel_approvals: JSON.stringify(approvals),
       finished_at: to === 'FINISH' ? new Date() : null,
     });
     await log(m, doc.id, user, 'APPROVE', doc.status, to, notes);
     const fresh = await loadDoc(m, doc.id);
     const data = notifyData(m, fresh, user, notes);
     if (to === 'FINISH') await sendTrigger(m.triggers.finish, data, notifyOpts(m, fresh));
-    else if (step.trigger) await sendTrigger(step.trigger, data, notifyOpts(m, fresh));
-    res.json({ ok: true, status: to });
+    else if (step.trigger && step.status === first?.status)
+      // Semua approver paralel diberi tahu sekaligus
+      await sendTrigger(step.trigger, data, { ...notifyOpts(m, fresh), roles: approverRoles(remaining) });
+    res.json({ ok: true, status: to, waiting: remaining.map((s) => s.label) });
   }),
 );
 
@@ -636,9 +703,9 @@ for (const action of ['reject', 'revision'] as const) {
       if (!notes) throw new HttpError(400, action === 'reject' ? 'Alasan penolakan wajib diisi' : 'Catatan revisi wajib diisi');
       if (action === 'revision' && m.noDraft) throw new HttpError(400, 'Modul ini tidak mendukung revisi, gunakan Tolak');
       const to = action === 'reject' ? 'REJECTED' : 'DRAFT';
+      // parallel_approvals dibiarkan agar rollback Super Admin bisa memulihkan progres approval paralel
       await setStatus(m, doc.id, {
         status: to,
-        parallel_approvals: '[]',
         ...(action === 'reject' ? { rejection_reason: notes } : { revision_notes: notes }),
       });
       await log(m, doc.id, user, action === 'reject' ? 'REJECT' : 'REVISION', doc.status, to, notes);
@@ -658,16 +725,60 @@ router.post(
     if (user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Rollback khusus Super Admin');
     const doc = await loadDoc(m, Number(req.params.id));
     if (doc.status === 'DRAFT') throw new HttpError(400, 'Dokumen draft tidak bisa di-rollback');
+    const adhActive = !!doc.adh_approval_active;
+    const first = activeSteps(m, adhActive)[0]?.status;
+    const ageOf = (l: any) => (Date.now() - new Date(l.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000;
+    const tooOld = () => new HttpError(400, `Rollback hanya untuk persetujuan maksimal ${ROLLBACK_MAX_DAYS} hari`);
+
+    // Approval paralel: batalkan persetujuan tahap paralel terakhir yang masih berlaku
+    if (doc.status === PARALLEL_STATUS || doc.status === 'FINISH') {
+      const done = new Set<string>(doc.parallel_approvals || []);
+      const logs = await q<any>(
+        "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action = 'APPROVE' AND status_to IN (?, 'FINISH') ORDER BY id DESC",
+        [m.key, doc.id, PARALLEL_STATUS],
+      );
+      for (const l of logs) {
+        const step = findStep(m, l.status_from);
+        if (!step || step.status === first) continue;
+        const tokens = step.parallel && l.role !== 'SUPER_ADMIN' ? [`${step.status}:${l.role}`] : stepTokens(step);
+        if (!tokens.some((t) => done.has(t))) continue;
+        if (ageOf(l) > ROLLBACK_MAX_DAYS) throw tooOld();
+        tokens.forEach((t) => done.delete(t));
+        await setStatus(m, doc.id, { status: PARALLEL_STATUS, parallel_approvals: JSON.stringify([...done]), finished_at: null });
+        await log(m, doc.id, user, 'ROLLBACK', doc.status, PARALLEL_STATUS, req.body?.notes || `Batal persetujuan ${step.label}`);
+        return res.json({ ok: true, status: PARALLEL_STATUS });
+      }
+      if (doc.status === PARALLEL_STATUS && first) {
+        // Belum ada persetujuan paralel: kembali ke tahap Kepala Bengkel
+        const kab = await one<any>(
+          "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action = 'APPROVE' AND status_from = ? ORDER BY id DESC LIMIT 1",
+          [m.key, doc.id, first],
+        );
+        if (kab) {
+          if (ageOf(kab) > ROLLBACK_MAX_DAYS) throw tooOld();
+          await setStatus(m, doc.id, { status: first, parallel_approvals: '[]', finished_at: null });
+          await log(m, doc.id, user, 'ROLLBACK', doc.status, first, req.body?.notes);
+          return res.json({ ok: true, status: first });
+        }
+      }
+    }
+
     const last = await one<any>(
       "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action <> 'ROLLBACK' AND status_to = ? ORDER BY id DESC LIMIT 1",
       [m.key, doc.id, doc.status],
     );
     if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
-    const age = (Date.now() - new Date(last.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000;
-    if (age > ROLLBACK_MAX_DAYS) throw new HttpError(400, `Rollback hanya untuk persetujuan maksimal ${ROLLBACK_MAX_DAYS} hari`);
-    await setStatus(m, doc.id, { status: last.status_from, parallel_approvals: '[]', finished_at: null });
-    await log(m, doc.id, user, 'ROLLBACK', doc.status, last.status_from, req.body?.notes);
-    res.json({ ok: true, status: last.status_from });
+    if (ageOf(last) > ROLLBACK_MAX_DAYS) throw tooOld();
+    let status = last.status_from;
+    let approvals: string[] = status === PARALLEL_STATUS ? doc.parallel_approvals || [] : [];
+    // Riwayat lama (alur berjenjang): kembalikan sebagai approval paralel
+    if (status !== first && status !== PARALLEL_STATUS && findStep(m, status)) {
+      approvals = legacyApprovals(m, adhActive, status);
+      status = PARALLEL_STATUS;
+    }
+    await setStatus(m, doc.id, { status, parallel_approvals: JSON.stringify(approvals), finished_at: null });
+    await log(m, doc.id, user, 'ROLLBACK', doc.status, status, req.body?.notes);
+    res.json({ ok: true, status });
   }),
 );
 

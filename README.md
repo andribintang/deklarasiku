@@ -46,11 +46,13 @@ Menambah field ke sebuah modul cukup di `shared/config.ts`, lalu jalankan `npm r
 
 | Modul | Tahapan |
 | --- | --- |
-| Deklarasi Bengkel / Pihak Ke-3 | Draft → Kabeng (verifikasi per item) → ADH* → Service Manager → Selesai |
-| Pembelian Spare Part | Draft → Kabeng (verifikasi per item) → ADH* → Koordinator HO **dan** Service Manager (paralel) → Selesai |
-| Fee Mediator | Draft → Kabeng → ADH* → Service Manager → Manajer Operasional → Manajer Finance → Selesai |
-| Kegiatan Servis | Draft → Kabeng → ADH* → Service Manager → Manajer Finance → Selesai |
-| Cancel Invoice | Kabeng → ADH* → HO → Selesai (lalu wajib isi No. Invoice Pengganti) |
+| Deklarasi Bengkel / Pihak Ke-3 | Draft → Kabeng (verifikasi per item) → [ADH* + Service Manager] → Selesai |
+| Pembelian Spare Part | Draft → Kabeng (verifikasi per item) → [ADH* + Koordinator HO + Service Manager] → Selesai |
+| Fee Mediator | Draft → Kabeng → [ADH* + Service Manager + Manajer Operasional + Manajer Finance] → Selesai |
+| Kegiatan Servis | Draft → Kabeng → [ADH* + Service Manager + Manajer Finance] → Selesai |
+| Cancel Invoice | Kabeng → [ADH* + HO] → Selesai (lalu wajib isi No. Invoice Pengganti) |
+
+Tahap di dalam `[ ]` berjalan **paralel** setelah Kepala Bengkel menyetujui (status *Menunggu Approval (Paralel)*): semua approver langsung mendapat notifikasi, boleh menyetujui dalam urutan apa pun dan bersamaan. Dokumen **Selesai** setelah semua tahap tersebut menyetujui. Tolak / Revisi oleh salah satu approver langsung menghentikan pengajuan.
 
 \* hanya jika cabang mengaktifkan *Approval ADH*. Super Admin dapat menyetujui di tahap mana pun, melakukan **rollback** (≤ 15 hari) dan **impersonasi** user.
 

@@ -486,13 +486,15 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const total = Number(computed.h[mod.totalField] || 0);
   const steps = activeSteps(mod, !!Number(cabang?.adh_approval_active));
   const flowSteps = [
-    { label: 'Anda', sub: 'mengajukan', active: true },
-    ...steps.map((st) => ({
+    { label: 'Anda', sub: 'mengajukan', active: true, par: false },
+    ...steps.map((st, i) => ({
       label: st.label,
-      sub: mod.kabengAutoApprove && user?.role === 'KABENG' && st.status === 'WAITING_KABENG' ? 'otomatis (Anda)' : st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '',
+      sub: mod.kabengAutoApprove && user?.role === 'KABENG' && st.status === 'WAITING_KABENG' ? 'otomatis (Anda)' : st.itemVerification ? 'verifikasi item' : i > 0 ? 'paralel' : '',
       active: false,
+      // Setelah Kepala Bengkel, tahap berikutnya disetujui paralel (tanpa urutan)
+      par: i > 0,
     })),
-    { label: 'Selesai', sub: '', active: false },
+    { label: 'Selesai', sub: '', active: false, par: false },
   ];
   const titleVerb = editId ? 'Ubah' : 'Buat';
 
@@ -1022,7 +1024,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                       <span className="font-semibold">{x.label}</span>
                       {x.sub && <span className="text-[10px] opacity-70">{x.sub}</span>}
                     </span>
-                    {i < arr.length - 1 && <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-slate-300" />}
+                    {i < arr.length - 1 && (x.par && arr[i + 1].par ? <span className="mx-1 font-bold text-slate-400">+</span> : <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-slate-300" />)}
                   </li>
                 ))}
               </ol>
@@ -1062,7 +1064,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   <span className={cn('rounded border px-1 py-px font-semibold', x.active ? 'border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-200' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300')} title={x.sub || undefined}>
                     {x.label}
                   </span>
-                  {i < arr.length - 1 && <ArrowRight className="mx-0.5 h-3 w-3 shrink-0 text-slate-300" />}
+                  {i < arr.length - 1 && (x.par && arr[i + 1].par ? <span className="mx-0.5 font-bold text-slate-400">+</span> : <ArrowRight className="mx-0.5 h-3 w-3 shrink-0 text-slate-300" />)}
                 </li>
               ))}
             </ol>
