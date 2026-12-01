@@ -13,10 +13,17 @@
   --color-brand-800: #991b1b;
   --color-brand-900: #7f1d1d;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  /* Tema "Navy Eksekutif": sidebar navy, body abu terang, mode gelap bernuansa navy */
+  --color-sidebar: #0f172a;
+  --color-sidebar-dark: #070b14;
+  --color-canvas: #f4f6fa;
+  --color-slate-800: #1f2940;
+  --color-slate-900: #121a2c;
+  --color-slate-950: #0b1120;
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 antialiased; }
+body { @apply bg-canvas text-slate-800 dark:bg-slate-950 dark:text-slate-100 antialiased; }
 html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
 body { overscroll-behavior-y: none; }
 
@@ -34,6 +41,10 @@ body { overscroll-behavior-y: none; }
 .modal-foot { padding-bottom: calc(env(safe-area-inset-bottom) + .75rem); }
 @media (min-width: 640px) { .modal-foot { padding-bottom: .75rem; } .pb-safe-4 { padding-bottom: 1.25rem; } }
 .no-scrollbar { scrollbar-width: none; }
+/* Penanda menu aktif di sidebar (garis merah di tepi kiri) */
+.nav-active::before { content: ""; position: absolute; left: -12px; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: var(--color-brand-500); }
+.nav-active.nav-mini::before { left: -8px; }
+.sidebar-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
 @media (max-width: 1023px) {
