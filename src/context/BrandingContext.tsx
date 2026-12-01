@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../lib/api';
 
 export interface Branding {
@@ -14,7 +14,17 @@ export interface Branding {
   metaImageUrl: string;
   metaImageWidth: number;
   metaImageHeight: number;
+  /** Latar halaman login (diatur Super Admin). */
+  loginBgType: LoginBgType;
+  loginBgColor: string;
+  loginBgColor2: string;
+  /** Arah gradasi dalam derajat (0-360). */
+  loginBgAngle: number;
+  loginBgImageUrl: string;
+  /** Lapisan gelap di atas gambar (0-80 %) agar kartu login tetap terbaca. */
+  loginBgOverlay: number;
 }
+export type LoginBgType = 'default' | 'solid' | 'gradient' | 'image';
 export const BRANDING_DEFAULT: Branding = {
   appName: 'Bintang Motor',
   appSubtitle: 'System Approval H2',
@@ -25,7 +35,35 @@ export const BRANDING_DEFAULT: Branding = {
   metaImageUrl: '',
   metaImageWidth: 0,
   metaImageHeight: 0,
+  loginBgType: 'default',
+  loginBgColor: '#991b1b',
+  loginBgColor2: '#0f172a',
+  loginBgAngle: 135,
+  loginBgImageUrl: '',
+  loginBgOverlay: 30,
 };
+
+/** Style CSS latar halaman login sesuai pengaturan; bawaan = gradasi merah ke gelap. */
+export function loginBgStyle(b: Branding): CSSProperties {
+  switch (b.loginBgType) {
+    case 'solid':
+      return { background: b.loginBgColor };
+    case 'gradient':
+      return { background: `linear-gradient(${b.loginBgAngle}deg, ${b.loginBgColor}, ${b.loginBgColor2})` };
+    case 'image':
+      if (b.loginBgImageUrl) {
+        const o = Math.max(0, Math.min(80, b.loginBgOverlay)) / 100;
+        return {
+          backgroundColor: '#0f172a',
+          backgroundImage: `linear-gradient(rgba(15,23,42,${o}), rgba(15,23,42,${o})), url("${b.loginBgImageUrl}")`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+        };
+      }
+      break;
+  }
+  return { background: 'linear-gradient(135deg, #991b1b, #b91c1c 45%, #0f172a)' };
+}
 
 const Ctx = createContext<{ branding: Branding; reload: () => Promise<void>; apply: (b: Branding) => void }>({
   branding: BRANDING_DEFAULT,

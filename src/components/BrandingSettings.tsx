@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ImageUp, RotateCcw, Share2 } from 'lucide-react';
+import { ImageUp, LogIn, RotateCcw, Share2 } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
 import { cn } from '../lib/utils';
-import { BRANDING_DEFAULT, useBranding, type Branding } from '../context/BrandingContext';
+import { BRANDING_DEFAULT, loginBgStyle, useBranding, type Branding, type LoginBgType } from '../context/BrandingContext';
 import { Button, useToast } from './ui';
 
 /**
@@ -67,6 +67,179 @@ async function toShareImage(file: File): Promise<{ file: File; width: number; he
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** Gambar latar login: diperkecil maks 1920 px sisi terpanjang lalu JPG (< 5 MB batas unggah). */
+async function toBackgroundImage(file: File): Promise<File> {
+  if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) throw new Error('Gunakan gambar PNG, JPG, atau WEBP');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => bad(new Error('Gambar tidak dapat dibaca'));
+      i.src = url;
+    });
+    if (img.naturalWidth < 400 || img.naturalHeight < 300) throw new Error('Gambar terlalu kecil, minimal 400×300 px (disarankan 1920×1080 px)');
+    const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.82));
+    if (!blob) throw new Error('Gagal memproses gambar');
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}-login.jpg`, { type: 'image/jpeg' });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const BG_TYPES: { v: LoginBgType; label: string }[] = [
+  { v: 'default', label: 'Bawaan' },
+  { v: 'solid', label: 'Warna Solid' },
+  { v: 'gradient', label: 'Gradasi' },
+  { v: 'image', label: 'Gambar' },
+];
+const GRADIENT_PRESETS = [
+  ['#991b1b', '#0f172a'],
+  ['#b91c1c', '#f97316'],
+  ['#1e3a8a', '#0ea5e9'],
+  ['#065f46', '#10b981'],
+  ['#4c1d95', '#db2777'],
+  ['#334155', '#0f172a'],
+];
+
+function ColorInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [txt, setTxt] = useState(value);
+  useEffect(() => setTxt(value), [value]);
+  return (
+    <div>
+      <label className="label">{label}</label>
+      <div className="flex items-center gap-2">
+        <input type="color" className="h-9 w-12 shrink-0 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5 dark:border-slate-600" value={value} onChange={(e) => onChange(e.target.value)} />
+        <input
+          className="input font-mono uppercase"
+          maxLength={7}
+          value={txt}
+          onChange={(e) => {
+            const v = e.target.value.startsWith('#') ? e.target.value : `#${e.target.value}`;
+            setTxt(v);
+            if (/^#[0-9a-f]{6}$/i.test(v)) onChange(v.toLowerCase());
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Pengaturan latar halaman login + pratinjau mini. */
+function LoginBgSettings({ b, setB }: { b: Branding; setB: (b: Branding) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const pick = async (f?: File) => {
+    if (!f) return;
+    setBusy(true);
+    try {
+      const url = await uploadFile(await toBackgroundImage(f));
+      setB({ ...b, loginBgType: 'image', loginBgImageUrl: url });
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Pilih "Gambar" tanpa gambar → pratinjau tetap bawaan sampai gambar diunggah.
+  const preview = loginBgStyle(b);
+  return (
+    <div className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-700">
+      <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
+        <LogIn className="h-4 w-4 text-brand-700" /> Latar Halaman Login
+      </div>
+      <p className="mb-4 text-xs text-slate-500">Halaman login selalu tampil terang (light). Atur latar belakangnya dengan warna solid, gradasi, atau gambar.</p>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:grid-cols-4 dark:bg-slate-800">
+            {BG_TYPES.map((t) => (
+              <button
+                key={t.v}
+                type="button"
+                onClick={() => setB({ ...b, loginBgType: t.v })}
+                className={cn(
+                  'rounded-lg px-2 py-1.5 text-sm font-medium transition',
+                  b.loginBgType === t.v ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-900 dark:text-brand-300' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {b.loginBgType === 'default' && <p className="text-xs text-slate-500">Gradasi merah ke gelap bawaan aplikasi.</p>}
+          {b.loginBgType === 'solid' && <ColorInput label="Warna" value={b.loginBgColor} onChange={(v) => setB({ ...b, loginBgColor: v })} />}
+          {b.loginBgType === 'gradient' && (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <ColorInput label="Warna Awal" value={b.loginBgColor} onChange={(v) => setB({ ...b, loginBgColor: v })} />
+                <ColorInput label="Warna Akhir" value={b.loginBgColor2} onChange={(v) => setB({ ...b, loginBgColor2: v })} />
+              </div>
+              <div>
+                <label className="label">Arah Gradasi · {b.loginBgAngle}°</label>
+                <input type="range" min={0} max={360} step={15} className="w-full accent-brand-700" value={b.loginBgAngle} onChange={(e) => setB({ ...b, loginBgAngle: Number(e.target.value) })} />
+              </div>
+              <div>
+                <div className="label">Contoh Cepat</div>
+                <div className="flex flex-wrap gap-2">
+                  {GRADIENT_PRESETS.map(([c1, c2]) => (
+                    <button
+                      key={c1 + c2}
+                      type="button"
+                      title={`${c1} → ${c2}`}
+                      className="h-8 w-12 rounded-lg border border-slate-200 shadow-sm dark:border-slate-700"
+                      style={{ background: `linear-gradient(${b.loginBgAngle}deg, ${c1}, ${c2})` }}
+                      onClick={() => setB({ ...b, loginBgColor: c1, loginBgColor2: c2 })}
+                    />
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+          {b.loginBgType === 'image' && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className={cn('inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-50 dark:border-slate-600 dark:hover:bg-slate-800', busy && 'pointer-events-none opacity-60')}>
+                  <ImageUp className="h-4 w-4" /> {busy ? 'Memproses...' : b.loginBgImageUrl ? 'Ganti Gambar' : 'Unggah Gambar'}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+                </label>
+                <span className="text-xs text-slate-400">Disarankan 1920×1080 px. Otomatis diperkecil & disimpan JPG.</span>
+              </div>
+              {!b.loginBgImageUrl && <p className="text-xs text-amber-600">Belum ada gambar. Unggah gambar sebelum menyimpan.</p>}
+              <div>
+                <label className="label">Gelapkan Gambar · {b.loginBgOverlay}%</label>
+                <input type="range" min={0} max={80} step={5} className="w-full accent-brand-700" value={b.loginBgOverlay} onChange={(e) => setB({ ...b, loginBgOverlay: Number(e.target.value) })} />
+                <p className="mt-1 text-[11px] text-slate-400">Lapisan gelap agar kartu login tetap kontras di atas gambar yang ramai.</p>
+              </div>
+            </>
+          )}
+        </div>
+        <div>
+          <div className="label">Pratinjau</div>
+          <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700" style={preview}>
+            <div className="w-[42%] rounded-lg bg-white p-3 shadow-xl">
+              <div className="mx-auto mb-1.5 h-5 w-5 rounded bg-brand-700" />
+              <div className="mx-auto mb-2 h-1.5 w-1/2 rounded bg-slate-300" />
+              <div className="mb-1.5 h-3 rounded bg-sky-100" />
+              <div className="mb-1 h-3 rounded border border-slate-200" />
+              <div className="mb-1.5 h-3 rounded border border-slate-200" />
+              <div className="h-3 rounded bg-brand-700" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** Pengaturan meta Open Graph + pratinjau ala gelembung chat WhatsApp. */
@@ -235,7 +408,7 @@ export default function BrandingSettings() {
   return (
     <div className="card p-5">
       <h3 className="font-semibold">Tampilan Aplikasi</h3>
-      <p className="mb-4 text-xs text-slate-500">Ikon di header menu dan ikon tab browser (favicon). Gambar otomatis dirapikan menjadi persegi PNG; disarankan logo dengan latar transparan.</p>
+      <p className="mb-4 text-xs text-slate-500">Ikon di header menu, ikon tab browser (favicon), latar halaman login, dan tampilan link saat dibagikan. Gambar otomatis dirapikan menjadi persegi PNG; disarankan logo dengan latar transparan.</p>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <IconPicker label="Ikon Header" hint="Tampil di pojok kiri atas menu & halaman login. Disimpan 256×256 px." value={b.iconUrl} size={256} fallback={bm('h-12 w-12 text-base')} onChange={(v) => setB({ ...b, iconUrl: v })} />
         <IconPicker label="Favicon (ikon tab browser)" hint="Tampil di tab browser & saat disimpan ke layar utama HP. Disimpan 128×128 px." value={b.faviconUrl} size={128} fallback={<img src="/favicon.svg" alt="" className="h-10 w-10" />} onChange={(v) => setB({ ...b, faviconUrl: v })} />
@@ -248,6 +421,7 @@ export default function BrandingSettings() {
           <input className="input" maxLength={80} value={b.appSubtitle} onChange={(e) => setB({ ...b, appSubtitle: e.target.value })} />
         </div>
       </div>
+      <LoginBgSettings b={b} setB={setB} />
       <ShareMetaSettings b={b} setB={setB} />
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button loading={busy} onClick={save}>Simpan Tampilan</Button>
