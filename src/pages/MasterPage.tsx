@@ -228,7 +228,7 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
         footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Batal</Button><Button loading={busy} onClick={save}>Simpan</Button></>}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {def.fields.map((f) => (
-            <div key={f.name} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
+            <div key={f.name} className={f.type === 'textarea' || f.type === 'pages' ? 'sm:col-span-2' : ''}>
               <label className="label">{f.label} {f.required && <span className="text-red-500">*</span>}</label>
               <FieldInput field={f} value={edit?.[f.name] != null ? String(edit[f.name]) : ''} onChange={(v) => setEdit((e) => ({ ...e, [f.name]: v }))}
                 options={f.name === 'cabang_id' ? cabangOpts : undefined} />

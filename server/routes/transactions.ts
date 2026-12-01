@@ -396,7 +396,11 @@ router.get(
     const out: Record<string, number> = {};
     for (const m of MODULE_LIST) out[m.key] = (await actionRequired(req.user!, m)).length;
     const unread = await one<any>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0', [req.user!.id]);
-    res.json({ modules: out, total: Object.values(out).reduce((a, b) => a + b, 0), notifications: unread?.n || 0 });
+    const pending =
+      req.user!.role === 'SUPER_ADMIN' && !req.user!.impersonated_by
+        ? await one<any>('SELECT COUNT(*) AS n FROM users WHERE is_active = 0 AND approved_at IS NULL')
+        : null;
+    res.json({ modules: out, total: Object.values(out).reduce((a, b) => a + b, 0), notifications: unread?.n || 0, pending_users: pending?.n || 0 });
   }),
 );
 

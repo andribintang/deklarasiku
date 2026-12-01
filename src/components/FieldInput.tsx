@@ -6,6 +6,10 @@ import { api, errMsg, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber } from '../lib/utils';
 import { LOOKUPS, type Field, type LookupKey } from '../../shared/config';
 import { useToast } from './ui';
+import MultiPicker from './MultiPicker';
+import { APP_PAGES, pageLabel, splitPages } from '../../shared/pages';
+
+const PAGE_ITEMS = APP_PAGES.map((p) => ({ value: p.path, label: p.label, sub: p.path, group: p.group }));
 
 // cache lookup per sesi halaman
 const cache = new Map<string, Promise<any[]>>();
@@ -298,6 +302,19 @@ export function FieldInput({
         </select>
       );
     }
+    case 'pages':
+      return (
+        <div>
+          <MultiPicker
+            items={PAGE_ITEMS}
+            value={splitPages(value)}
+            onChange={(v) => onChange(v.join(','))}
+            placeholder="Cari halaman, mis. dashboard, fee mediator…"
+            emptySelected="Belum dipilih: popup tampil di semua halaman"
+            disabled={ro}
+          />
+        </div>
+      );
     case 'file':
       return <FileInput value={value} onChange={onChange} disabled={ro} />;
     case 'date':
@@ -350,6 +367,10 @@ export function FieldInput({
 }
 
 export function displayValue(field: Field, value: any, lookupRows?: any[]) {
+  if (field.type === 'pages') {
+    const ps = splitPages(value);
+    return ps.length ? ps.map(pageLabel).join(', ') : 'Semua halaman';
+  }
   if (value === null || value === undefined || value === '') return '-';
   if (field.type === 'money') return formatCurrency(value);
   if (field.type === 'percent') return `${formatNumber(value)}%`;

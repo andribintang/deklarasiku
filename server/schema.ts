@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS users (
   is_active TINYINT(1) NOT NULL DEFAULT 0,
   last_login_at DATETIME NULL,
   password_changed_at DATETIME NULL,
+  approved_at DATETIME NULL,
   ${TS},
   INDEX idx_users_role (role)
 ) ${T};

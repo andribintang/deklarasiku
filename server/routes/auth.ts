@@ -55,9 +55,20 @@ router.post(
         JSON.stringify(req.body?.cabang_id ? [Number(req.body.cabang_id)] : []),
       ],
     );
+    await notifyPendingRegistration(r.insertId).catch((e) => console.error('notif pendaftar gagal:', e));
     res.json({ token: signToken(r.insertId), user: await profile(r.insertId) });
   }),
 );
+
+/** Beri notifikasi ke semua Super Admin aktif bahwa ada pendaftar baru yang menunggu persetujuan. */
+async function notifyPendingRegistration(userId: number) {
+  const u = await one<any>('SELECT u.display_name, u.email, c.name AS cabang_name FROM users u LEFT JOIN cabang c ON c.id = u.cabang_id WHERE u.id = ?', [userId]);
+  if (!u) return;
+  const admins = await q<any>("SELECT id FROM users WHERE role = 'SUPER_ADMIN' AND is_active = 1");
+  const msg = `${u.display_name} (${u.email})${u.cabang_name ? ` dari cabang ${u.cabang_name}` : ''} mendaftar dan menunggu persetujuan Anda.`;
+  for (const a of admins)
+    await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [a.id, 'Pendaftar baru menunggu persetujuan', msg, '/management?tab=users&status=pending']);
+}
 
 router.get(
   '/me',

@@ -194,7 +194,7 @@ export const MASTERS: Record<string, MasterDef> = {
       { name: 'image_url', label: 'Gambar', type: 'file' },
       { name: 'link', label: 'Link', type: 'text' },
       { name: 'display_frequency', label: 'Frekuensi', type: 'select', options: ['SESSION', 'ALWAYS', 'ONCE'], default: 'SESSION', list: true },
-      { name: 'target_pages', label: 'Halaman Target (pisah koma, kosong = semua)', type: 'text', list: true },
+      { name: 'target_pages', label: 'Halaman Target (kosong = semua halaman)', type: 'pages', list: true },
       { name: 'is_active', label: 'Aktif', type: 'select', options: ['1', '0'], boolean: true, default: '1', list: true },
     ],
   },
