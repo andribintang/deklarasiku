@@ -16,9 +16,12 @@ import {
   Rows4,
   Search,
   X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { cn, formatCurrency, today } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
+import { useIsPhone } from '../lib/pwa';
 
 export interface Column<T> {
   key: string;
@@ -133,6 +136,9 @@ export default function DataTable<T>({
   const [colMenu, setColMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useOutside(menuRef, () => setColMenu(false));
+  // Di HP tabel ditampilkan sebagai daftar kartu (gaya aplikasi native)
+  const phone = useIsPhone();
+  const [expanded, setExpanded] = useState<(string | number)[]>([]);
 
   useEffect(() => save(`${pref}_hidden`, hidden), [pref, hidden]);
   useEffect(() => save(`${pref}_density`, density), [pref, density]);
@@ -234,9 +240,28 @@ export default function DataTable<T>({
             <span className="mr-1 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:bg-brand-900/30">{selKeys.length} dipilih</span>
           )}
           {actions}
+          {phone && (
+            <select
+              aria-label="Urutkan"
+              className="h-8 max-w-[9.5rem] rounded-lg border border-slate-300 bg-white px-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              value={sort ? `${sort.key}:${sort.dir}` : ''}
+              onChange={(e) => {
+                const [key, dir] = e.target.value.split(':');
+                setSort(key ? { key, dir: dir as 'asc' | 'desc' } : null);
+              }}
+            >
+              <option value="">Urutkan…</option>
+              {columns
+                .filter((c) => c.sortable !== false && c.header)
+                .flatMap((c) => [
+                  <option key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.header} ↑</option>,
+                  <option key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.header} ↓</option>,
+                ])}
+            </select>
+          )}
           <button
             title="Kepadatan baris"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="hidden rounded-lg p-1.5 sm:block text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             onClick={() => setDensity((d) => (d === 'compact' ? 'normal' : d === 'normal' ? 'relaxed' : 'compact'))}
           >
             {density === 'compact' ? <Rows4 className="h-4 w-4" /> : <Rows3 className="h-4 w-4" />}
@@ -273,8 +298,113 @@ export default function DataTable<T>({
         </div>
       </div>
 
+      {/* Daftar kartu (HP) */}
+      {phone && (
+        <div className="space-y-2 bg-slate-50 p-2 dark:bg-slate-950/40">
+          {hasTotals && rows !== null && filtered.length > 0 && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-white px-3 py-2 text-xs shadow-sm dark:bg-slate-900">
+              <span className="font-semibold text-slate-500">Total ({filtered.length})</span>
+              {visible
+                .filter((c) => c.total)
+                .map((c) => {
+                  const sum = filtered.reduce((acc, r) => acc + (Number(rawOf(c, r)) || 0), 0);
+                  return (
+                    <span key={c.key} className="tabular-nums">
+                      {c.header}: <b>{c.total === 'money' ? formatCurrency(sum) : sum.toLocaleString('id-ID')}</b>
+                    </span>
+                  );
+                })}
+            </div>
+          )}
+          {rows === null &&
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="space-y-2 rounded-xl bg-white p-3 shadow-sm dark:bg-slate-900">
+                <div className="h-4 w-1/2 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+                <div className="h-3 w-3/4 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+                <div className="h-3 w-2/3 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+              </div>
+            ))}
+          {rows !== null && pageRows.length === 0 && (
+            <div className="rounded-xl bg-white px-3 py-12 text-center dark:bg-slate-900">
+              <Inbox className="mx-auto mb-2 h-10 w-10 text-slate-300 dark:text-slate-600" />
+              <div className="text-sm font-medium text-slate-500">{q ? `Tidak ada hasil untuk "${q}"` : emptyText}</div>
+              {q && <button className="mt-1 text-xs text-brand-700 hover:underline" onClick={() => setQ('')}>Hapus pencarian</button>}
+            </div>
+          )}
+          {pageRows.map((r) => {
+            const k = rowKey(r);
+            const selected = selKeys.includes(k);
+            const [head, ...rest] = visible;
+            if (!head) return null;
+            const actionCols = rest.filter((c) => c.noExport || !c.header);
+            const statusCol = rest.find((c) => c.key === 'status');
+            const details = rest.filter((c) => !actionCols.includes(c) && c !== statusCol);
+            const open = expanded.includes(k);
+            const LIMIT = 5;
+            const shown = open ? details : details.slice(0, LIMIT);
+            return (
+              <div
+                key={k}
+                onClick={onRowClick ? () => onRowClick(r) : undefined}
+                className={cn(
+                  'rounded-xl border border-transparent bg-white p-3 shadow-sm dark:bg-slate-900',
+                  onRowClick && 'press cursor-pointer active:bg-slate-50 dark:active:bg-slate-800',
+                  selected && '!border-brand-300 !bg-brand-50 dark:!border-brand-800 dark:!bg-brand-900/20',
+                  rowClassName?.(r),
+                )}
+              >
+                <div className="flex items-start gap-2">
+                  {selection && (
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 accent-brand-700"
+                      checked={selected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => selection.onChange(e.target.checked ? [...selKeys, k] : selKeys.filter((x) => x !== k))}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 text-sm font-semibold [&_*]:max-w-full">{head.render ? head.render(r) : String(rawOf(head, r) ?? '-')}</div>
+                  {statusCol && <div className="shrink-0">{statusCol.render ? statusCol.render(r) : String(rawOf(statusCol, r) ?? '-')}</div>}
+                </div>
+                {shown.length > 0 && (
+                  <dl className="mt-2 space-y-1 border-t border-dashed border-slate-200 pt-2 text-[13px] dark:border-slate-800">
+                    {shown.map((c) => (
+                      <div key={c.key} className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-xs text-slate-500">{c.header}</dt>
+                        <dd className={cn('min-w-0 text-right font-medium [&_*]:text-right', c.align === 'right' && 'tabular-nums')}>
+                          {c.render ? c.render(r) : String(rawOf(c, r) ?? '-')}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {details.length > LIMIT && (
+                  <button
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-brand-700"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpanded((x) => (open ? x.filter((y) => y !== k) : [...x, k]));
+                    }}
+                  >
+                    {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                    {open ? 'Ringkas' : `${details.length - LIMIT} info lainnya`}
+                  </button>
+                )}
+                {actionCols.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2 dark:border-slate-800" onClick={(e) => e.stopPropagation()}>
+                    {actionCols.map((c) => (
+                      <div key={c.key}>{c.render ? c.render(r) : null}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Tabel */}
-      <div className="overflow-auto" style={{ maxHeight }}>
+      <div className={cn('overflow-auto', phone && 'hidden')} style={{ maxHeight }}>
         <table className="w-full border-separate border-spacing-0">
           <thead>
             <tr>

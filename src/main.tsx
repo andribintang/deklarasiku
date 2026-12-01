@@ -6,6 +6,9 @@ import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './components/ui';
 import './index.css';
+import { initPWA } from './lib/pwa';
+
+initPWA();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

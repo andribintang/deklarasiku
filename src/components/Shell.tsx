@@ -7,14 +7,12 @@ import {
   FileText,
   Home,
   LogOut,
-  Menu,
   Moon,
   Settings,
   Sun,
   UserCog,
   Users,
   Wrench,
-  X,
   type LucideIcon,
   BarChart3,
   Package,
@@ -25,13 +23,22 @@ import {
   Database,
   MessageSquare,
   Eye,
+  ArrowLeft,
+  Plus,
+  LayoutGrid,
+  Inbox,
+  Download,
+  Smartphone,
+  ChevronRight,
+  Share,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { api, errMsg } from '../lib/api';
 import { cn, formatDate } from '../lib/utils';
-import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, ROLE_LABELS, ROLES, type Role } from '../../shared/config';
-import { Button, Modal, useToast } from './ui';
+import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, MODULE_LIST, ROLE_LABELS, ROLES, type Role } from '../../shared/config';
+import { Button, Modal, Sheet, useToast } from './ui';
+import { useInstallPrompt } from '../lib/pwa';
 import ImpersonateDialog from './ImpersonateDialog';
 
 interface MenuItem {
@@ -169,7 +176,7 @@ function Announcements() {
   );
 }
 
-function NotificationBell({ count }: { count: number }) {
+function NotificationBell({ count, mobile }: { count: number; mobile?: boolean }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<any[]>([]);
   const nav = useNavigate();
@@ -181,49 +188,98 @@ function NotificationBell({ count }: { count: number }) {
     }
     setOpen(!open);
   };
+  const items = (
+    <>
+      {list.length === 0 && (
+        <div className="p-8 text-center text-sm text-slate-400">
+          <Inbox className="mx-auto mb-2 h-9 w-9 text-slate-300 dark:text-slate-600" />
+          Tidak ada notifikasi
+        </div>
+      )}
+      {list.map((n) => (
+        <button
+          key={n.id}
+          className={cn(
+            'block w-full border-b border-slate-100 p-3 text-left text-sm hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800',
+            mobile && 'press rounded-xl border-0 mb-1.5 bg-slate-50 dark:bg-slate-800/60',
+            !n.is_read && 'bg-brand-50/60 dark:bg-brand-900/10',
+          )}
+          onClick={() => {
+            setOpen(false);
+            if (n.link) nav(n.link);
+          }}
+        >
+          <div className="font-semibold">{n.title}</div>
+          <div className="line-clamp-3 whitespace-pre-wrap text-xs text-slate-500">{n.message}</div>
+          <div className="mt-1 text-[10px] text-slate-400">{formatDate(n.created_at, true)}</div>
+        </button>
+      ))}
+    </>
+  );
   return (
     <div className="relative">
-      <button onClick={toggle} className="relative rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Notifikasi">
+      <button
+        onClick={toggle}
+        className={cn('press relative rounded-full p-2', mobile ? 'text-white hover:bg-white/10' : 'rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800')}
+        aria-label="Notifikasi"
+      >
         <Bell className="h-5 w-5" />
-        {count > 0 && <span className="absolute right-0.5 top-0.5 rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white">{count}</span>}
+        {count > 0 && (
+          <span className={cn('absolute right-0.5 top-0.5 min-w-4 rounded-full px-1 text-center text-[10px] font-bold', mobile ? 'bg-amber-400 text-slate-900' : 'bg-brand-600 text-white')}>
+            {count}
+          </span>
+        )}
       </button>
-      {open && (
-        <div className="absolute right-0 z-40 mt-2 max-h-96 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
-          {list.length === 0 && <div className="p-6 text-center text-sm text-slate-400">Tidak ada notifikasi</div>}
-          {list.map((n) => (
-            <button
-              key={n.id}
-              className={cn('block w-full border-b border-slate-100 p-3 text-left text-sm hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800', !n.is_read && 'bg-brand-50/60 dark:bg-brand-900/10')}
-              onClick={() => {
-                setOpen(false);
-                if (n.link) nav(n.link);
-              }}
-            >
-              <div className="font-semibold">{n.title}</div>
-              <div className="line-clamp-3 whitespace-pre-wrap text-xs text-slate-500">{n.message}</div>
-              <div className="mt-1 text-[10px] text-slate-400">{formatDate(n.created_at, true)}</div>
-            </button>
-          ))}
-        </div>
+      {mobile ? (
+        <Sheet open={open} onClose={() => setOpen(false)} title="Notifikasi">
+          {items}
+        </Sheet>
+      ) : (
+        open && (
+          <div className="absolute right-0 z-40 mt-2 max-h-96 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            {items}
+          </div>
+        )
       )}
     </div>
   );
 }
 
+const FORM_ROUTE = /\/(new|[^/]+\/edit)$/;
+
 export default function Shell({ children }: { children: ReactNode }) {
   const { user, logout, setSession } = useAuth();
   const { theme, toggle } = useTheme();
   const loc = useLocation();
+  const navigate = useNavigate();
   const badges = useBadges();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [sheet, setSheet] = useState<null | 'menu' | 'create' | 'docs'>(null);
   const [impOpen, setImpOpen] = useState(false);
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
+  const pwa = useInstallPrompt();
+  const toast = useToast();
+  useEffect(() => setSheet(null), [loc.pathname]);
 
   if (loc.pathname.startsWith('/print/')) return <>{children}</>;
   if (!user) return null;
 
   const visible = MENU.map((g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.includes(user.role)) })).filter((g) => g.items.length);
   const badgeOf = (k?: string) => (k ? (k === 'total' ? badges.total : badges.modules[k] || 0) : 0);
+  const allItems = visible.flatMap((g) => g.items);
+  const iconOf = (path: string) => allItems.find((i) => i.to === path)?.icon || FileText;
+
+  // Modul yang bisa dibuka & dibuat oleh role ini (untuk tab Pengajuan & tombol +)
+  const openMods = MODULE_LIST.filter((m) => !m.deniedRoles?.includes(user.role));
+  const createMods = openMods.filter((m) => !m.createRoles || m.createRoles.includes(user.role));
+  const isApprover = user.role !== 'ADMIN_CABANG';
+
+  const path = loc.pathname;
+  const isForm = FORM_ROUTE.test(path);
+  const current = allItems.filter((i) => (i.to === '/' ? path === '/' : path === i.to || path.startsWith(i.to + '/'))).sort((a, b) => b.to.length - a.to.length)[0];
+  const TABS_ROOT = ['/', '/approval-center', '/monitor'];
+  const isRoot = TABS_ROOT.includes(path);
+  const pageTitle = path === '/' ? 'Beranda' : path === '/profile' ? 'Profil Saya' : current?.label || 'Bintang Motor';
+  const docsActive = openMods.some((m) => path === m.path || path.startsWith(m.path + '/'));
+  const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate('/'));
 
   const nav = (
     <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
@@ -252,6 +308,25 @@ export default function Shell({ children }: { children: ReactNode }) {
     </nav>
   );
 
+  const doInstall = async () => {
+    if (pwa.canPrompt) {
+      if (await pwa.install()) toast.success('Aplikasi terpasang di layar utama');
+    }
+  };
+
+  const tabCls = (active: boolean) =>
+    cn('press relative flex flex-1 flex-col items-center gap-0.5 pb-1.5 pt-2 text-[10.5px] font-semibold', active ? 'text-brand-700 dark:text-brand-500' : 'text-slate-500 dark:text-slate-400');
+  const TabIcon = ({ icon: I, active, badge }: { icon: LucideIcon; active: boolean; badge?: number }) => (
+    <span className={cn('relative flex h-7 w-12 items-center justify-center rounded-full transition-colors', active && 'bg-brand-50 dark:bg-brand-900/30')}>
+      <I className="h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 2} />
+      {!!badge && (
+        <span className="absolute -right-0.5 -top-1 min-w-[18px] rounded-full border-2 border-white bg-brand-600 px-1 text-center text-[10px] font-bold leading-[14px] text-white dark:border-slate-900">
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
+    </span>
+  );
+
   return (
     <div className="flex h-full">
       {/* Sidebar desktop */}
@@ -266,25 +341,37 @@ export default function Shell({ children }: { children: ReactNode }) {
         {nav}
       </aside>
 
-      {/* Drawer mobile */}
-      {mobileOpen && (
-        <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setMobileOpen(false)}>
-          <aside className="flex h-full w-72 flex-col bg-white dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-200 p-4 dark:border-slate-800">
-              <b>Menu</b>
-              <button onClick={() => setMobileOpen(false)}>
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            {nav}
-          </aside>
-        </div>
-      )}
-
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* App bar HP (gaya aplikasi native). Di halaman form disembunyikan karena form punya header & tombol kembali sendiri. */}
+        {isForm ? (
+          <div className="no-print pt-safe shrink-0 bg-brand-700 lg:hidden" />
+        ) : (
+          <header className="no-print pt-safe shrink-0 bg-gradient-to-r from-brand-800 to-brand-700 text-white shadow-md lg:hidden">
+            <div className="flex h-14 items-center gap-1 px-2">
+              {isRoot ? (
+                <Link to="/" className="ml-1 mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-sm font-black ring-1 ring-white/25">
+                  BM
+                </Link>
+              ) : (
+                <button onClick={goBack} className="press rounded-full p-2 hover:bg-white/10" aria-label="Kembali">
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+              )}
+              <div className="min-w-0 flex-1 px-1">
+                <div className="truncate text-[17px] font-bold leading-tight">{pageTitle}</div>
+                {isRoot && <div className="truncate text-[11px] text-white/75">{user.display_name} • {ROLE_LABELS[user.role]}</div>}
+              </div>
+              <NotificationBell count={badges.notifications} mobile />
+              <Link to="/profile" className="press ml-0.5 mr-1 flex h-8 w-8 items-center justify-center rounded-full bg-white text-sm font-bold text-brand-800" aria-label="Profil">
+                {user.display_name.slice(0, 1).toUpperCase()}
+              </Link>
+            </div>
+          </header>
+        )}
+
         {user.impersonated_by && (
-          <div className="no-print flex items-center justify-center gap-3 bg-amber-400 px-3 py-1.5 text-sm font-medium text-slate-900">
-            Mode impersonasi: Anda login sebagai <b>{user.display_name}</b> ({user.role})
+          <div className="no-print flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-amber-400 px-3 py-1.5 text-center text-xs font-medium text-slate-900 sm:text-sm">
+            <span>Mode impersonasi: Anda login sebagai <b>{user.display_name}</b> ({user.role})</span>
             <button
               className="rounded bg-slate-900 px-2 py-0.5 text-xs text-white"
               onClick={async () => {
@@ -298,14 +385,18 @@ export default function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
         <Announcements />
-        <header className="no-print flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900 sm:px-5">
-          <button className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Menu">
-            <Menu className="h-5 w-5" />
-          </button>
+
+        {/* Header desktop */}
+        <header className="no-print hidden items-center gap-2 border-b border-slate-200 bg-white px-5 py-2 dark:border-slate-800 dark:bg-slate-900 lg:flex">
           <div className="flex-1" />
           {user.role === 'SUPER_ADMIN' && !user.impersonated_by && (
             <Button variant="ghost" size="sm" onClick={() => setImpOpen(true)}>
-              <Eye className="h-4 w-4" /> <span className="hidden sm:inline">Impersonasi</span>
+              <Eye className="h-4 w-4" /> <span>Impersonasi</span>
+            </Button>
+          )}
+          {pwa.canPrompt && (
+            <Button variant="ghost" size="sm" onClick={doInstall}>
+              <Download className="h-4 w-4" /> Install Aplikasi
             </Button>
           )}
           <button onClick={toggle} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Tema">
@@ -316,7 +407,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-800">
               {user.display_name.slice(0, 1).toUpperCase()}
             </div>
-            <div className="hidden text-left sm:block">
+            <div className="text-left">
               <div className="text-sm font-semibold leading-tight">{user.display_name}</div>
               <div className="text-[11px] text-slate-500">{ROLE_LABELS[user.role]}</div>
             </div>
@@ -325,24 +416,187 @@ export default function Shell({ children }: { children: ReactNode }) {
             <LogOut className="h-5 w-5" />
           </button>
         </header>
-        <main className="flex-1 overflow-y-auto p-3 pb-24 sm:p-5 lg:pb-5">{children}</main>
 
-        {/* Bottom nav mobile */}
-        <nav className="no-print fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white text-[11px] dark:border-slate-800 dark:bg-slate-900 lg:hidden">
-          {[
-            { to: '/', label: 'Beranda', icon: Home },
-            { to: '/approval-center', label: 'Approval', icon: ClipboardCheck, badge: badges.total },
-            { to: '/workshop-expenses', label: 'Deklarasi', icon: Wrench },
-            { to: '/profile', label: 'Profil', icon: UserCog },
-          ].map((i) => (
-            <NavLink key={i.to} to={i.to} end className={({ isActive }) => cn('relative flex flex-col items-center gap-0.5 py-2', isActive ? 'text-brand-700' : 'text-slate-500')}>
-              <i.icon className="h-5 w-5" />
-              {i.label}
-              {!!i.badge && <span className="absolute right-1/4 top-1 rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white">{i.badge}</span>}
-            </NavLink>
-          ))}
-        </nav>
+        <main
+          className={cn(
+            'page-anim flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:pb-5',
+            isForm ? 'pb-3' : 'pb-[calc(88px+env(safe-area-inset-bottom))]',
+          )}
+        >
+          <div key={path}>{children}</div>
+        </main>
+
+        {/* Tab bar bawah HP */}
+        {!isForm && (
+          <nav className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/80 bg-white/95 shadow-[0_-4px_20px_rgba(15,23,42,.06)] backdrop-blur-lg dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+            <div className="mx-auto flex max-w-lg items-end">
+              <NavLink to="/" end className={({ isActive }) => tabCls(isActive)}>
+                {({ isActive }) => (
+                  <>
+                    <TabIcon icon={Home} active={isActive} />
+                    Beranda
+                  </>
+                )}
+              </NavLink>
+              {isApprover ? (
+                <NavLink to="/approval-center" className={({ isActive }) => tabCls(isActive)}>
+                  {({ isActive }) => (
+                    <>
+                      <TabIcon icon={ClipboardCheck} active={isActive} badge={badges.total} />
+                      Approval
+                    </>
+                  )}
+                </NavLink>
+              ) : (
+                <NavLink to="/monitor" className={({ isActive }) => tabCls(isActive)}>
+                  {({ isActive }) => (
+                    <>
+                      <TabIcon icon={Eye} active={isActive} />
+                      Monitoring
+                    </>
+                  )}
+                </NavLink>
+              )}
+              {createMods.length > 0 ? (
+                <div className="flex flex-1 justify-center">
+                  <button
+                    onClick={() => setSheet('create')}
+                    className="press -mt-5 mb-1 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 text-white shadow-lg shadow-brand-700/40 ring-4 ring-white dark:ring-slate-900"
+                    aria-label="Buat pengajuan"
+                  >
+                    <Plus className="h-7 w-7" strokeWidth={2.6} />
+                  </button>
+                </div>
+              ) : null}
+              <button onClick={() => setSheet('docs')} className={tabCls(docsActive)}>
+                <TabIcon icon={FileText} active={docsActive} badge={openMods.reduce((s, m) => s + (badges.modules[m.key] || 0), 0)} />
+                Pengajuan
+              </button>
+              <button onClick={() => setSheet('menu')} className={tabCls(sheet === 'menu')}>
+                <TabIcon icon={LayoutGrid} active={sheet === 'menu'} />
+                Menu
+              </button>
+            </div>
+          </nav>
+        )}
       </div>
+
+      {/* Sheet: buat pengajuan baru */}
+      <Sheet open={sheet === 'create'} onClose={() => setSheet(null)} title="Buat Pengajuan Baru">
+        <div className="grid grid-cols-2 gap-2.5">
+          {createMods.map((m) => {
+            const I = iconOf(m.path);
+            return (
+              <button
+                key={m.key}
+                onClick={() => navigate(`${m.path}/new`)}
+                className="press flex flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 p-3.5 text-left dark:border-slate-800 dark:from-slate-900 dark:to-slate-800/60"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-500">
+                  <I className="h-5 w-5" />
+                </span>
+                <span className="text-sm font-semibold leading-tight">{m.shortTitle}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Sheet>
+
+      {/* Sheet: daftar pengajuan per modul */}
+      <Sheet open={sheet === 'docs'} onClose={() => setSheet(null)} title="Pengajuan">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800">
+          {openMods.map((m) => {
+            const I = iconOf(m.path);
+            const b = badges.modules[m.key] || 0;
+            return (
+              <Link key={m.key} to={m.path} className="press flex items-center gap-3 border-b border-slate-100 px-3.5 py-3 last:border-0 active:bg-slate-50 dark:border-slate-800 dark:active:bg-slate-800">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-500">
+                  <I className="h-[18px] w-[18px]" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{m.shortTitle}</span>
+                  <span className="block truncate text-xs text-slate-500">{m.title}</span>
+                </span>
+                {b > 0 && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-900">{b}</span>}
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+            );
+          })}
+        </div>
+      </Sheet>
+
+      {/* Sheet: menu lengkap */}
+      <Sheet open={sheet === 'menu'} onClose={() => setSheet(null)}>
+        <Link to="/profile" className="press mb-4 mt-2 flex items-center gap-3 rounded-2xl bg-gradient-to-br from-brand-700 to-brand-900 p-4 text-white shadow-md">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-lg font-black text-brand-800">{user.display_name.slice(0, 1).toUpperCase()}</div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-bold">{user.display_name}</div>
+            <div className="truncate text-xs text-white/80">{ROLE_LABELS[user.role]} • {user.email}</div>
+          </div>
+          <ChevronRight className="h-5 w-5 text-white/70" />
+        </Link>
+
+        {(pwa.canPrompt || pwa.iosHint) && (
+          <div className="mb-4 flex items-center gap-3 rounded-2xl border border-brand-100 bg-brand-50/70 p-3 dark:border-brand-900/40 dark:bg-brand-900/20">
+            <Smartphone className="h-8 w-8 shrink-0 text-brand-700" />
+            <div className="min-w-0 flex-1 text-xs">
+              <div className="text-sm font-semibold">Pasang di layar utama</div>
+              {pwa.canPrompt ? (
+                'Buka lebih cepat, layar penuh seperti aplikasi.'
+              ) : (
+                <span>
+                  Ketuk <Share className="inline h-3.5 w-3.5" /> Bagikan lalu <b>Tambah ke Layar Utama</b>.
+                </span>
+              )}
+            </div>
+            {pwa.canPrompt && (
+              <Button size="sm" onClick={doInstall}>
+                Install
+              </Button>
+            )}
+          </div>
+        )}
+
+        {visible
+          .filter((g) => g.group !== 'Pengajuan')
+          .map((g) => (
+            <div key={g.group} className="mb-4">
+              <div className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">{g.group}</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {g.items.map((i) => {
+                  const b = badgeOf(i.badge);
+                  const active = current?.to === i.to;
+                  return (
+                    <Link key={i.to} to={i.to} className={cn('press relative flex flex-col items-center gap-1.5 rounded-2xl px-1 py-2.5 text-center', active ? 'bg-brand-50 dark:bg-brand-900/20' : 'active:bg-slate-100 dark:active:bg-slate-800')}>
+                      <span className={cn('flex h-11 w-11 items-center justify-center rounded-2xl', active ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')}>
+                        <i.icon className="h-5 w-5" />
+                      </span>
+                      <span className="line-clamp-2 text-[11px] font-medium leading-tight">{i.label}</span>
+                      {b > 0 && <span className="absolute right-1.5 top-1.5 rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-slate-900">{b}</span>}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
+        <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800">
+          {user.role === 'SUPER_ADMIN' && !user.impersonated_by && (
+            <button onClick={() => { setSheet(null); setImpOpen(true); }} className="press flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-sm font-medium dark:border-slate-800">
+              <Eye className="h-5 w-5 text-slate-500" /> Impersonasi User
+            </button>
+          )}
+          <button onClick={toggle} className="press flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-sm font-medium dark:border-slate-800">
+            {theme === 'dark' ? <Sun className="h-5 w-5 text-slate-500" /> : <Moon className="h-5 w-5 text-slate-500" />}
+            <span className="flex-1 text-left">Mode {theme === 'dark' ? 'Terang' : 'Gelap'}</span>
+          </button>
+          <button onClick={logout} className="press flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold text-red-600">
+            <LogOut className="h-5 w-5" /> Keluar
+          </button>
+        </div>
+        <div className="mt-3 text-center text-[10px] text-slate-400">System Approval H2 • Bintang Motor</div>
+      </Sheet>
+
       <ImpersonateDialog open={impOpen} onClose={() => setImpOpen(false)} />
     </div>
   );

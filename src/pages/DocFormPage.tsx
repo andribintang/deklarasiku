@@ -877,7 +877,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           <span className="font-medium text-slate-700 dark:text-slate-300">{editId ? docNumber || 'Ubah Pengajuan' : 'Pengajuan Baru'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={leave} aria-label="Kembali" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+          <button type="button" onClick={leave} aria-label="Kembali" className="press flex h-10 w-10 shrink-0 items-center justify-center rounded-full border sm:h-9 sm:w-9 sm:rounded-lg border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0 flex-1">
@@ -1069,7 +1069,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       </div>
 
       {/* Footer melayang: total, kelengkapan, alur persetujuan & aksi */}
-      <div className="no-print fixed inset-x-0 bottom-[57px] z-30 lg:sticky lg:-bottom-5 lg:-mx-5 lg:-mb-5 lg:mt-6">
+      <div className="no-print fixed inset-x-0 bottom-0 z-30 lg:sticky lg:-bottom-5 lg:-mx-5 lg:-mb-5 lg:mt-6">
         {footOpen && (
           <div className="max-h-[50vh] space-y-3 overflow-y-auto border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
             {(mod.itemFields || (layout.summary || []).length > 0) && (
@@ -1119,7 +1119,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             </div>
           </div>
         )}
-        <div className="flex items-center gap-3 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="flex items-center gap-3 border-t border-slate-200 bg-white/95 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur sm:px-5 lg:pb-2 dark:border-slate-800 dark:bg-slate-900/95">
           <div className="min-w-0 shrink rounded-xl bg-gradient-to-br from-brand-700 to-brand-800 px-3.5 py-1.5 text-white shadow-sm sm:min-w-[170px]">
             <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wide text-white/70">
               <span className="truncate">{totalField?.label || 'Total'}</span>

@@ -39,7 +39,18 @@ async function frontend() {
   } else {
     const dist = path.resolve('dist');
     if (!fs.existsSync(dist)) console.warn('Folder dist/ belum ada. Jalankan: npm run build');
-    app.use(express.static(dist, { index: false, maxAge: '1h' }));
+    app.use(
+      express.static(dist, {
+        index: false,
+        maxAge: '1h',
+        setHeaders: (res, file) => {
+          // Service worker & manifest harus selalu dicek ulang agar update aplikasi langsung terpasang di HP
+          if (/(sw\.js|manifest\.webmanifest)$/.test(file)) res.setHeader('Cache-Control', 'no-cache');
+          if (file.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+          if (/[\\/]assets[\\/]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
     app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   }
 }
