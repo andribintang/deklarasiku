@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { Button } from '../components/ui';
+import { AppIcon } from '../context/BrandingContext';
 
 export default function Login() {
   const { login, register } = useAuth();
@@ -36,7 +37,7 @@ export default function Login() {
           {boot.company?.logoUrl ? (
             <img src={boot.company.logoUrl} alt="" className="mx-auto mb-2 h-14" />
           ) : (
-            <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-xl bg-brand-700 text-xl font-black text-white">BM</div>
+            <div className="mb-2 flex justify-center"><AppIcon className="h-14 w-14" textClass="text-xl" /></div>
           )}
           <h1 className="text-lg font-bold">{boot.company?.name || 'Bintang Motor'}</h1>
           <p className="text-xs text-slate-500">System Approval Terpadu H2</p>

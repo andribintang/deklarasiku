@@ -12,6 +12,16 @@ import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, 
 export const router = Router();
 
 const COMPANY_DEFAULT = { name: 'Bintang Motor', logoUrl: '', address: '', phone: '' };
+/** Tampilan aplikasi: ikon header sidebar + favicon tab browser (diatur Super Admin). */
+const BRANDING_DEFAULT = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '' };
+const UPLOAD_URL = /^\/uploads\/[\w.-]+$/;
+const cleanUploadUrl = (v: unknown) => {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  if (!UPLOAD_URL.test(s)) throw new HttpError(400, 'URL gambar tidak valid, unggah ulang gambar');
+  return s;
+};
+const getBranding = () => getSetting('branding', BRANDING_DEFAULT);
 
 // ------------------------------------------------------------ publik (tanpa login)
 router.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -27,8 +37,19 @@ router.get(
   ah(async (_req, res) => {
     res.json({
       company: await getSetting('company', COMPANY_DEFAULT),
+      branding: await getBranding(),
       cabang: await q("SELECT id, name, code FROM cabang WHERE is_active = 1 ORDER BY name"),
     });
+  }),
+);
+
+// Favicon dinamis: index.html menunjuk ke sini sehingga ikon tab ikut pengaturan bahkan sebelum JS dimuat.
+router.get(
+  '/public/favicon',
+  ah(async (_req, res) => {
+    const b = await getBranding();
+    res.set('Cache-Control', 'no-cache');
+    res.redirect(302, b.faviconUrl || '/favicon.svg');
   }),
 );
 
@@ -211,6 +232,21 @@ settings.post(
   ah(async (req, res) => {
     const { name, logoUrl, address, phone } = req.body || {};
     await setSetting('company', { name, logoUrl, address, phone });
+    res.json({ ok: true });
+  }),
+);
+settings.get('/branding', ah(async (_req, res) => res.json(await getBranding())));
+settings.post(
+  '/branding',
+  requireRole('SUPER_ADMIN'),
+  ah(async (req, res) => {
+    const b = req.body || {};
+    await setSetting('branding', {
+      appName: String(b.appName || '').trim().slice(0, 60) || BRANDING_DEFAULT.appName,
+      appSubtitle: String(b.appSubtitle ?? '').trim().slice(0, 80),
+      iconUrl: cleanUploadUrl(b.iconUrl),
+      faviconUrl: cleanUploadUrl(b.faviconUrl),
+    });
     res.json({ ok: true });
   }),
 );
