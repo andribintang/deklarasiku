@@ -4,9 +4,12 @@ import { cn, formatDate } from '../lib/utils';
 import DataTable from '../components/DataTable';
 import { FieldInput } from '../components/FieldInput';
 import { Button, PageHeader, useToast } from '../components/ui';
+import BrandingSettings from '../components/BrandingSettings';
+import { useAuth } from '../context/AuthContext';
 
 export default function Settings() {
   const toast = useToast();
+  const { user } = useAuth();
   const [company, setCompany] = useState<any>({});
   const [wa, setWa] = useState<any>({});
   const [queue, setQueue] = useState<any[] | null>(null);
@@ -25,6 +28,7 @@ export default function Settings() {
   return (
     <div className="space-y-5">
       <PageHeader title="Pengaturan" />
+      {user?.role === 'SUPER_ADMIN' && <BrandingSettings />}
       <div className="card p-5">
         <h3 className="mb-3 font-semibold">Identitas Perusahaan (kop cetak)</h3>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
