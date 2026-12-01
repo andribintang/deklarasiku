@@ -186,7 +186,6 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     headerFields: [
       { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
       { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
-      { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
       { name: 'grand_total', label: 'Grand Total', type: 'money', computed: true, list: true },
       { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
@@ -226,7 +225,6 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     headerFields: [
       { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
       { name: 'tanggal_deklarasi', label: 'Tanggal Deklarasi', type: 'date', required: true, list: true },
-      { name: 'keterangan', label: 'Keterangan', type: 'textarea', span: 2 },
       { name: 'grand_total_beli', label: 'Total Beli', type: 'money', computed: true, list: true },
       { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true, list: true },
       { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },

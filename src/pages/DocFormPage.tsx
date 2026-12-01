@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronUp,
   Circle,
   Copy,
   FileText,
@@ -57,6 +58,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [cabangId, setCabangId] = useState('');
   const [header, setHeader] = useState<Row>({});
   const [items, setItems] = useState<Row[]>([]);
+  const [footOpen, setFootOpen] = useState(false);
   const [busy, setBusy] = useState<'' | 'draft' | 'submit'>('');
   const [tried, setTried] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -277,6 +279,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const reqTotal = states.reduce((s, x) => s + x.req, 0);
   const okTotal = states.reduce((s, x) => s + x.req - x.bad, 0);
   const pct = reqTotal ? Math.round((okTotal / reqTotal) * 100) : 100;
+  const lacking = layout.sections.map((sec, i) => ({ s: sec, st: states[i] })).filter((x) => x.st.req > 0 && x.st.bad > 0);
 
   // ---------- simpan ----------
   const save = async (submit: boolean) => {
@@ -355,6 +358,11 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const totalField = fieldByName[mod.totalField];
   const total = Number(computed.h[mod.totalField] || 0);
   const steps = activeSteps(mod, !!Number(cabang?.adh_approval_active));
+  const flowSteps = [
+    { label: 'Anda', sub: 'mengajukan', active: true },
+    ...steps.map((st) => ({ label: st.label, sub: st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '', active: false })),
+    { label: 'Selesai', sub: '', active: false },
+  ];
   const titleVerb = editId ? 'Ubah' : 'Buat';
 
   // ---------- render bantu ----------
@@ -630,7 +638,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
         >
           {busy === 'draft' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          {mobile ? 'Draft' : 'Simpan Draft'}
+          {mobile ? <><span className="lg:hidden">Draft</span><span className="hidden lg:inline">Simpan Draft</span></> : 'Simpan Draft'}
         </button>
       )}
       <button
@@ -646,7 +654,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   );
 
   return (
-    <div className="pb-40 lg:pb-6">
+    <div className="pb-28 lg:pb-0">
       {/* Header halaman (menempel) */}
       <div className="sticky -top-3 z-20 -mx-3 -mt-3 mb-5 sm:-mt-5 border-b border-slate-200 bg-white/90 px-3 py-3 backdrop-blur sm:-top-5 sm:-mx-5 sm:px-5 dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mb-1 flex items-center gap-1 text-xs text-slate-500">
@@ -671,13 +679,6 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               {dirty && savedAt ? <span>Tersimpan sementara {savedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span> : <span className="hidden sm:inline">Belum ada perubahan</span>}
             </div>
           </div>
-          <div className="hidden items-center gap-2 lg:flex">
-            <div className="mr-2 text-right">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{totalField?.label || 'Total'}</div>
-              <div className="text-base font-bold tabular-nums">{formatCurrency(total)}</div>
-            </div>
-            {actionButtons()}
-          </div>
         </div>
       </div>
 
@@ -701,70 +702,6 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           </div>
         </div>
       )}
-
-      {/* Ringkasan di atas form */}
-      <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)]">
-        <div className="rounded-2xl bg-gradient-to-br from-brand-700 to-brand-800 p-4 text-white shadow-lg">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-white/70">{totalField?.label || 'Total'}</div>
-              <div className="truncate text-2xl font-bold tabular-nums">{formatCurrency(total)}</div>
-            </div>
-            <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold">{cabang?.code || 'Cabang -'}</span>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {mod.itemFields && <MiniStat label="Baris" value={String(items.length)} />}
-            {(layout.summary || []).map((l) => (
-              <MiniStat key={l.label} label={l.label} value={l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))} negative={l.get(computed.h) < 0} />
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-sm font-semibold">Kelengkapan</span>
-            <span className={cn('text-xs font-bold', pct === 100 ? 'text-emerald-600' : 'text-slate-500')}>{pct}%</span>
-          </div>
-          <div className="mb-3 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
-            <div className={cn('h-1.5 rounded-full transition-all', pct === 100 ? 'bg-emerald-500' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {layout.sections.map((s, i) => {
-              const st = states[i];
-              const ok = st.bad === 0;
-              return (
-                <span
-                  key={s.key}
-                  title={st.req > 0 && !ok ? `${st.bad} isian kurang` : undefined}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                    st.req === 0 ? 'bg-slate-100 text-slate-500 dark:bg-slate-800' : ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-                  )}
-                >
-                  {st.req === 0 ? <Circle className="h-3 w-3" /> : ok ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-                  {s.title}
-                  {st.req > 0 && !ok && <b>({st.bad})</b>}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:col-span-2 xl:col-span-1 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-3 text-sm font-semibold">Alur Persetujuan</div>
-          <ol className="flex flex-wrap items-center gap-y-2 text-xs">
-            {[{ label: 'Anda', sub: 'mengajukan', active: true }, ...steps.map((st) => ({ label: st.label, sub: st.itemVerification ? 'verifikasi item' : st.parallel ? 'paralel' : '', active: false })), { label: 'Selesai', sub: '', active: false }].map((x, i, arr) => (
-              <li key={i} className="flex items-center">
-                <span className={cn('inline-flex flex-col rounded-lg border px-2.5 py-1 leading-tight', x.active ? 'border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-200' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300')}>
-                  <span className="font-semibold">{x.label}</span>
-                  {x.sub && <span className="text-[10px] opacity-70">{x.sub}</span>}
-                </span>
-                {i < arr.length - 1 && <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-slate-300" />}
-              </li>
-            ))}
-          </ol>
-        </div>
-      </div>
 
       <div className="space-y-5">
           {layout.sections.map((s, i) => {
@@ -811,13 +748,109 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           })}
       </div>
 
-      {/* Bar aksi (HP & tablet) */}
-      <div className="no-print fixed inset-x-0 bottom-[57px] z-30 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,.06)] backdrop-blur lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mr-auto min-w-0">
-          <div className="text-[11px] text-slate-500">{totalField?.label || 'Total'}</div>
-          <div className="truncate font-bold tabular-nums">{formatCurrency(total)}</div>
+      {/* Footer melayang: total, kelengkapan, alur persetujuan & aksi */}
+      <div className="no-print fixed inset-x-0 bottom-[57px] z-30 lg:sticky lg:-bottom-5 lg:-mx-5 lg:-mb-5 lg:mt-6">
+        {footOpen && (
+          <div className="max-h-[50vh] space-y-3 overflow-y-auto border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
+            {(mod.itemFields || (layout.summary || []).length > 0) && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                {mod.itemFields && <FootStat label="Baris" value={String(items.length)} />}
+                {(layout.summary || []).map((l) => (
+                  <FootStat key={l.label} label={l.label} value={l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))} negative={l.get(computed.h) < 0} />
+                ))}
+              </div>
+            )}
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Kelengkapan {pct}%</div>
+              <div className="flex flex-wrap gap-1.5">
+                {layout.sections.map((s, i) => {
+                  const st = states[i];
+                  const ok = st.bad === 0;
+                  return (
+                    <span
+                      key={s.key}
+                      title={st.req > 0 && !ok ? `${st.bad} isian kurang` : undefined}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        st.req === 0 ? 'bg-slate-100 text-slate-500 dark:bg-slate-800' : ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+                      )}
+                    >
+                      {st.req === 0 ? <Circle className="h-3 w-3" /> : ok ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+                      {s.title}
+                      {st.req > 0 && !ok && <b>({st.bad})</b>}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Alur Persetujuan</div>
+              <ol className="flex flex-wrap items-center gap-y-2 text-xs">
+                {flowSteps.map((x, i, arr) => (
+                  <li key={i} className="flex items-center">
+                    <span className={cn('inline-flex flex-col rounded-lg border px-2.5 py-1 leading-tight', x.active ? 'border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-200' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300')}>
+                      <span className="font-semibold">{x.label}</span>
+                      {x.sub && <span className="text-[10px] opacity-70">{x.sub}</span>}
+                    </span>
+                    {i < arr.length - 1 && <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-slate-300" />}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        )}
+        <div className="flex items-center gap-3 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-[0_-6px_20px_rgba(15,23,42,.08)] backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="min-w-0 shrink rounded-xl bg-gradient-to-br from-brand-700 to-brand-800 px-3.5 py-1.5 text-white shadow-sm sm:min-w-[170px]">
+            <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wide text-white/70">
+              <span className="truncate">{totalField?.label || 'Total'}</span>
+              {cabang?.code && <span className="rounded bg-white/15 px-1 font-semibold normal-case">{cabang.code}</span>}
+            </div>
+            <div className="truncate text-lg font-bold leading-tight tabular-nums">{formatCurrency(total)}</div>
+            <div className="hidden truncate text-[10px] text-white/75 sm:block">
+              {[mod.itemFields ? `${items.length} baris` : '', ...(layout.summary || []).map((l) => `${l.label} ${l.kind === 'number' ? formatNumber(l.get(computed.h)) : formatCurrency(l.get(computed.h))}`)].filter(Boolean).join(' • ')}
+            </div>
+          </div>
+
+          <button type="button" onClick={() => setFootOpen((o) => !o)} className="hidden w-52 shrink-0 rounded-lg px-2 py-1 text-left hover:bg-slate-50 md:block dark:hover:bg-slate-800" title="Lihat detail kelengkapan">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold">Kelengkapan</span>
+              <span className={cn('font-bold', pct === 100 ? 'text-emerald-600' : 'text-slate-500')}>{pct}%</span>
+            </div>
+            <div className="my-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800">
+              <div className={cn('h-1.5 rounded-full transition-all', pct === 100 ? 'bg-emerald-500' : 'bg-brand-600')} style={{ width: `${pct}%` }} />
+            </div>
+            <div className={cn('truncate text-[11px]', lacking.length ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600')}>
+              {lacking.length ? `Kurang: ${lacking.map((x) => `${x.s.title} (${x.st.bad})`).join(', ')}` : 'Semua isian wajib lengkap'}
+            </div>
+          </button>
+
+          <div className="hidden min-w-0 flex-1 border-l border-slate-200 pl-3 xl:block dark:border-slate-800">
+            <div className="mb-1 text-[11px] font-semibold text-slate-500">Alur Persetujuan</div>
+            <ol className="flex items-center overflow-hidden whitespace-nowrap text-[10.5px] [mask-image:linear-gradient(to_right,black_88%,transparent)]" title={flowSteps.map((x) => x.label).join(' → ')}>
+              {flowSteps.map((x, i, arr) => (
+                <li key={i} className="flex shrink-0 items-center">
+                  <span className={cn('rounded border px-1 py-px font-semibold', x.active ? 'border-brand-200 bg-brand-50 text-brand-800 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-200' : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300')} title={x.sub || undefined}>
+                    {x.label}
+                  </span>
+                  {i < arr.length - 1 && <ArrowRight className="mx-0.5 h-3 w-3 shrink-0 text-slate-300" />}
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFootOpen((o) => !o)}
+              title={footOpen ? 'Sembunyikan detail' : 'Detail kelengkapan & alur'}
+              className="relative flex h-9 items-center gap-1 rounded-lg border border-slate-300 px-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <span className={cn('md:hidden', pct === 100 ? 'text-emerald-600' : 'text-slate-600 dark:text-slate-300')}>{pct}%</span>
+              <ChevronUp className={cn('h-4 w-4 transition', footOpen && 'rotate-180')} />
+            </button>
+            {actionButtons(true)}
+          </div>
         </div>
-        {actionButtons(true)}
       </div>
     </div>
   );
@@ -880,11 +913,11 @@ function IconBtn({ children, title, onClick, danger, disabled }: { children: Rea
   );
 }
 
-function MiniStat({ label, value, negative }: { label: string; value: string; negative?: boolean }) {
+function FootStat({ label, value, negative }: { label: string; value: string; negative?: boolean }) {
   return (
-    <div className="rounded-lg bg-white/10 px-2.5 py-1.5">
-      <span className="text-white/70">{label} </span>
-      <b className={cn('tabular-nums', negative && 'text-amber-200')}>{value}</b>
+    <div className="rounded-lg bg-slate-100 px-2.5 py-1.5 dark:bg-slate-800">
+      <span className="text-slate-500">{label} </span>
+      <b className={cn('tabular-nums', negative && 'text-red-600')}>{value}</b>
     </div>
   );
 }
