@@ -36,7 +36,7 @@ export async function compressImage(file: File, maxBytes = KTP_MAX_BYTES): Promi
       }
       scale *= 0.8;
     }
-    throw new Error('Foto tidak dapat dikompres hingga 80 KB');
+    throw new Error(`Foto tidak dapat dikompres hingga ${Math.round(maxBytes / 1024)} KB`);
   } finally {
     URL.revokeObjectURL(url);
   }
