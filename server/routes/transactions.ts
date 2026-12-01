@@ -43,10 +43,14 @@ function assertModuleAccess(m: ModuleDef, user: AuthUser) {
 
 const rupiah = (n: number) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 
-function clean(v: unknown, type: string, uppercase?: boolean) {
+function clean(v: unknown, type: string, uppercase?: boolean, digits?: boolean) {
   if (v === undefined || v === null || v === '') return null;
+  if (digits && !['number', 'money', 'percent'].includes(type)) {
+    const d = String(v).replace(/\D/g, '');
+    return d || null;
+  }
   if (['number', 'money', 'percent'].includes(type)) {
-    const n = Number(v);
+    const n = digits ? Math.trunc(Number(v)) : Number(v);
     return Number.isFinite(n) ? n : null;
   }
   if (type === 'date') return String(v).slice(0, 10);
@@ -70,14 +74,14 @@ async function sanitize(m: ModuleDef, body: any) {
   const header: Record<string, any> = {};
   for (const f of m.headerFields) {
     if (f.computed) continue;
-    if (body?.header && f.name in body.header) header[f.name] = clean(body.header[f.name], f.type, f.uppercase);
+    if (body?.header && f.name in body.header) header[f.name] = clean(body.header[f.name], f.type, f.uppercase, f.digits);
   }
   await applyFill(m.headerFields, header);
   const items: Record<string, any>[] = [];
   if (m.itemFields) {
     for (const raw of Array.isArray(body?.items) ? body.items : []) {
       const it: Record<string, any> = {};
-      for (const f of m.itemFields) if (!f.computed || f.name in (raw || {})) it[f.name] = clean(raw?.[f.name], f.type, f.uppercase);
+      for (const f of m.itemFields) if (!f.computed || f.name in (raw || {})) it[f.name] = clean(raw?.[f.name], f.type, f.uppercase, f.digits);
       it.is_approved = raw?.is_approved === false || raw?.is_approved === 0 ? 0 : 1;
       await applyFill(m.itemFields, it);
       items.push(it);
