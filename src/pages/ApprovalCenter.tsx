@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency, formatDate, statusLabel } from '../lib/utils';
-import { actionableSteps, isBranchRole, MODULE_LIST, MODULES, PARALLEL_STATUS, type ModuleKey } from '../../shared/config';
+import { approveAsLabels, isBranchRole, MODULE_LIST, MODULES, PARALLEL_STATUS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import DocDetail from '../components/DocDetail';
 import { Button, confetti, Modal, PageHeader, StatusBadge, useToast } from '../components/ui';
@@ -45,7 +45,8 @@ export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
   const mod = MODULES[tab];
   const rows = data?.[tab] || [];
   /** Quick action hanya untuk tahap paralel (setelah Kabeng); tahap Kabeng butuh verifikasi item di detail. */
-  const quickSteps = (r: any) => (quickAllowed && r.status === PARALLEL_STATUS ? actionableSteps(mod, r, user!) : []);
+  // Label sesuai role yang login (tahap paralel hanya menampilkan bagian role user, bukan gabungan semua role)
+  const quickSteps = (r: any) => (quickAllowed && r.status === PARALLEL_STATUS ? approveAsLabels(mod, r, user!) : []);
   const openQuick = (row: any, action: Quick['action']) => {
     setQuickNote('');
     setQuick({ row, action });
@@ -88,7 +89,7 @@ export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
           <button
             type="button"
             onClick={() => openQuick(r, 'approve')}
-            title={`Setujui sebagai ${steps.map((s) => s.label).join(' & ')}`}
+            title={`Setujui sebagai ${steps.join(' & ')}`}
             aria-label={`Setujui ${r[mod.numberField]}`}
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
           >
@@ -210,7 +211,7 @@ export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
               </div>
               {quick.action === 'approve' && qSteps.length > 0 && (
                 <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">
-                  Disetujui sebagai: <b>{qSteps.map((s) => s.label).join(' & ')}</b>
+                  Disetujui sebagai: <b>{qSteps.join(' & ')}</b>
                 </div>
               )}
             </div>

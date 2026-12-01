@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ah, branchScope, HttpError, requireAuth } from '../auth.js';
 import { parseJson, q } from '../db.js';
-import { findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, pendingSteps, ROLE_LABELS, type ModuleKey, type Role } from '../../shared/config.js';
+import { findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, waitingLabels, type ModuleKey, type Role } from '../../shared/config.js';
 import { actionRequired } from './transactions.js';
 
 export const router = Router();
@@ -37,21 +37,6 @@ function filters(req: { user?: any; query: any }, m: (typeof MODULE_LIST)[number
 }
 
 type Mod = (typeof MODULE_LIST)[number];
-
-/** Label approver untuk tahap yang masih tertunda (dipakai grafik bottleneck). */
-const APPROVER_LABEL: Partial<Record<Role, string>> = { SERVICE_MANAGER: 'Service Manager' };
-function pendingLabels(m: Mod, doc: { status: string; parallel_approvals: string[]; adh_approval_active: any; cabang_id: any }): string[] {
-  if (doc.status !== PARALLEL_STATUS) {
-    const s = findStep(m, doc.status);
-    return s ? [s.label] : [];
-  }
-  const out: string[] = [];
-  for (const s of pendingSteps(m, doc)) {
-    if (!s.parallel) out.push(s.label);
-    else for (const r of s.roles) if (!doc.parallel_approvals.includes(`${s.status}:${r}`)) out.push(APPROVER_LABEL[r] || ROLE_LABELS[r]);
-  }
-  return out;
-}
 
 const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
@@ -135,7 +120,7 @@ router.get(
       for (const r of running) {
         const doc = { ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) };
         if (r.status === 'WAITING_KABENG') waitingKabeng++;
-        for (const label of pendingLabels(m, doc)) {
+        for (const label of waitingLabels(m, doc)) {
           if (r.status === PARALLEL_STATUS) parallel.set(label, (parallel.get(label) || 0) + 1);
           const b = bottleneck.get(label) || { label, n: 0, modules: {} };
           b.n++;
