@@ -8,8 +8,24 @@ export interface Branding {
   iconUrl: string;
   /** Ikon tab browser (kosong = /favicon.svg bawaan). */
   faviconUrl: string;
+  /** Meta Open Graph: judul, deskripsi & gambar saat link dibagikan (WhatsApp, Telegram, Facebook). */
+  metaTitle: string;
+  metaDescription: string;
+  metaImageUrl: string;
+  metaImageWidth: number;
+  metaImageHeight: number;
 }
-export const BRANDING_DEFAULT: Branding = { appName: 'Bintang Motor', appSubtitle: 'System Approval H2', iconUrl: '', faviconUrl: '' };
+export const BRANDING_DEFAULT: Branding = {
+  appName: 'Bintang Motor',
+  appSubtitle: 'System Approval H2',
+  iconUrl: '',
+  faviconUrl: '',
+  metaTitle: 'System Approval H2 Bintang Motor',
+  metaDescription: 'Approval terpadu operasional bengkel Bintang Motor',
+  metaImageUrl: '',
+  metaImageWidth: 0,
+  metaImageHeight: 0,
+};
 
 const Ctx = createContext<{ branding: Branding; reload: () => Promise<void>; apply: (b: Branding) => void }>({
   branding: BRANDING_DEFAULT,

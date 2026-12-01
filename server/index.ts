@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import { env } from './env.js';
 import { HttpError } from './auth.js';
 import { router as authRouter } from './routes/auth.js';
-import { router as adminRouter } from './routes/admin.js';
+import { BRANDING_DEFAULT, getBranding, router as adminRouter } from './routes/admin.js';
+import { baseUrl, injectMeta } from './meta.js';
 import { router as mastersRouter } from './routes/masters.js';
 import { router as txRouter } from './routes/transactions.js';
 import { router as reportsRouter } from './routes/reports.js';
@@ -34,7 +35,16 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 async function frontend() {
   if (env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
-    const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+      plugins: [
+        {
+          name: 'og-meta',
+          transformIndexHtml: { order: 'post', handler: async (html, ctx) => injectMeta(html, await getBranding(), baseUrl(), ctx.originalUrl || '/') },
+        },
+      ],
+    });
     app.use(vite.middlewares);
   } else {
     const dist = path.resolve('dist');
@@ -51,7 +61,19 @@ async function frontend() {
         },
       }),
     );
-    app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+    // index.html disajikan dengan meta Open Graph dari Pengaturan > Tampilan Aplikasi (untuk preview link WhatsApp)
+    let shell = '';
+    app.get('*', async (req, res, next) => {
+      try {
+        shell ||= fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+        const b = await getBranding().catch(() => BRANDING_DEFAULT); // DB bermasalah → tetap pakai meta bawaan
+        const html = injectMeta(shell, b, baseUrl(req), req.path);
+        res.set('Cache-Control', 'no-cache').type('html').send(html);
+      } catch (e) {
+        if (shell) return res.type('html').send(shell);
+        next(e);
+      }
+    });
   }
 }
 
