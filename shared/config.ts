@@ -450,7 +450,8 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     ],
     compute(h, items) {
       for (const it of items) it.subtotal = round(num(it.qty) * num(it.harga));
-      h.total_pengeluaran = round(items.reduce((s, it) => s + num(it.subtotal), 0));
+      // Item yang tidak disetujui / dihapus Kepala Bengkel tidak ikut dihitung
+      h.total_pengeluaran = round(items.filter(approved).reduce((s, it) => s + num(it.subtotal), 0));
       h.actual_revenue = round(num(h.pendapatan_jasa) + num(h.pendapatan_part));
       h.achievement_rate = num(h.target_revenue) ? round((h.actual_revenue / num(h.target_revenue)) * 100) : 0;
       h.cost_per_unit = num(h.actual_unit_entry) ? round(h.total_pengeluaran / num(h.actual_unit_entry)) : 0;
