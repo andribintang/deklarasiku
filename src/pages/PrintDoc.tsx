@@ -64,10 +64,19 @@ export default function PrintDoc() {
     const okItems = (items || []).filter((it: any) => it.is_approved);
     const signers = [
       { label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at },
-      ...steps.map((s: any) => {
+      // Fee Mediator: kolom ADH selalu dicetak (meski approval ADH cabang tidak aktif) agar susunan tetap 2 baris x 3
+      ...(mod.key === 'mediator' ? mod.steps : steps).map((s: any) => {
         const l = logs.filter((x: any) => x.action === 'APPROVE' && x.status_from === s.status);
         const last = l.at(-1);
-        return { label: `Disetujui ${s.label}`, name: l.map((x: any) => x.user_name).join(' & '), role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label, sig: last?.signature, at: last?.created_at };
+        const skipped = !steps.some((x: any) => x.status === s.status);
+        return {
+          label: `Disetujui ${s.label}`,
+          name: l.map((x: any) => x.user_name).join(' & '),
+          role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label,
+          sig: last?.signature,
+          at: last?.created_at,
+          note: skipped && !l.length ? 'Approval ADH tidak aktif di cabang ini' : '',
+        };
       }),
     ];
     // Perkiraan tinggi (mm) di A5 untuk memilih kertas otomatis
@@ -210,7 +219,8 @@ function Kop({ company, title, number, sub }: { company: any; title: string; num
 function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[ModuleKey]; data: any; company: any; paper: PaperKey; layout: any }) {
   const { doc } = data;
   const { headers, itemCols, okItems, signers, wide } = layout;
-  const cols = paper === 'A5' ? Math.min(signers.length, 3) : Math.min(signers.length, 6);
+  // Fee Mediator: 2 baris (Pemohon, Kabeng, ADH / Service Manager, Manajer Operasional, Manajer Finance)
+  const cols = paper === 'A5' || mod.key === 'mediator' ? Math.min(signers.length, 3) : Math.min(signers.length, 6);
   const sigH = paper === 'A4' ? 'h-14' : 'h-10';
   const Row = ({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) => (
     <div className={cn('flex gap-1 py-[1px]', full && 'col-span-2')}>
@@ -261,8 +271,8 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
         {signers.map((s: any, i: number) => (
           <div key={i} className="text-center" style={{ breakInside: 'avoid' }}>
             <div className="mb-0.5 text-[0.9em]">{s.label}</div>
-            <div className={cn('flex items-center justify-center', sigH)}>{s.sig ? <img src={s.sig} alt="ttd" className="max-h-full" /> : s.name ? <span className="text-[0.8em] italic text-slate-500">(tanda tangan elektronik)</span> : null}</div>
-            <div className="border-t border-black pt-0.5 font-bold">{s.name || '...................'}</div>
+            <div className={cn('flex items-center justify-center', sigH)}>{s.sig ? <img src={s.sig} alt="ttd" className="max-h-full" /> : s.name ? <span className="text-[0.8em] italic text-slate-500">(tanda tangan elektronik)</span> : s.note ? <span className="text-[0.75em] italic text-slate-400">{s.note}</span> : null}</div>
+            <div className="border-t border-black pt-0.5 font-bold">{s.name || (s.note ? '-' : '...................')}</div>
             <div className="text-[0.8em]">{s.role}</div>
             <div className="text-[0.8em]">{s.at ? formatDate(s.at, true) : ''}</div>
           </div>
