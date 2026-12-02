@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Fuse from 'fuse.js';
 import { Paperclip, Plus, Search, Upload } from 'lucide-react';
-import { api, errMsg, uploadFile } from '../lib/api';
+import { api, errMsg, uploadAttachment } from '../lib/api';
 import { cn, formatCurrency, formatNumber } from '../lib/utils';
 import { LOOKUPS, type Field, type LookupKey } from '../../shared/config';
 import { useToast } from './ui';
@@ -237,7 +237,7 @@ function FileInput({ value, onChange, disabled }: { value: any; onChange: (v: an
               if (!f) return;
               setBusy(true);
               try {
-                onChange(await uploadFile(f));
+                onChange(await uploadAttachment(f));
               } catch (err) {
                 toast.error(errMsg(err));
               } finally {
