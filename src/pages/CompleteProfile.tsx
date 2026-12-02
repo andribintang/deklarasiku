@@ -5,7 +5,6 @@ import { useAuth, type User } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Button, PasswordInput } from '../components/ui';
-import { ATTACHMENT_MAX_BYTES, compressImage, fileToDataUrl } from '../lib/image';
 
 type Step = 'password' | 'phone' | 'signature';
 
@@ -184,25 +183,12 @@ function PhoneStep() {
 function SignatureStep() {
   const { refresh } = useAuth();
   const sig = useRef<SignatureCanvas>(null);
-  const [preview, setPreview] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const pickFile = async (f?: File) => {
-    if (!f) return;
-    setErr('');
-    try {
-      setPreview(await fileToDataUrl(await compressImage(f, ATTACHMENT_MAX_BYTES)));
-    } catch (e) {
-      setErr(errMsg(e));
-    }
-  };
   const save = async () => {
     setErr('');
-    let data = preview;
-    if (!data) {
-      if (!sig.current || sig.current.isEmpty()) return setErr('Silakan gambar tanda tangan Anda terlebih dahulu');
-      data = sig.current.getTrimmedCanvas().toDataURL('image/png');
-    }
+    if (!sig.current || sig.current.isEmpty()) return setErr('Silakan gambar tanda tangan Anda terlebih dahulu');
+    const data = sig.current.getTrimmedCanvas().toDataURL('image/png');
     setBusy(true);
     try {
       await api.put('/auth/me', { signature: data });
@@ -218,21 +204,12 @@ function SignatureStep() {
         <h3 className="font-semibold">Tanda Tangan Digital <span className="text-xs font-normal text-red-500">(wajib)</span></h3>
         <p className="text-sm text-slate-500">Tanda tangan ini tampil di print out pengajuan yang Anda buat atau setujui.</p>
       </div>
-      {preview ? (
-        <div className="flex h-40 items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-white p-2">
-          <img src={preview} alt="Tanda tangan" className="max-h-full max-w-full object-contain" />
-        </div>
-      ) : (
-        <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white">
-          <SignatureCanvas ref={sig} penColor="#0f172a" canvasProps={{ className: 'h-40 w-full touch-none' }} />
-        </div>
-      )}
+      <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white">
+        <SignatureCanvas ref={sig} penColor="#0f172a" canvasProps={{ className: 'h-40 w-full touch-none' }} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Button type="button" variant="secondary" size="sm" onClick={() => { setPreview(''); sig.current?.clear(); }}>Bersihkan</Button>
-        <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
-          Unggah foto tanda tangan
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
-        </label>
+        <Button type="button" variant="secondary" size="sm" onClick={() => sig.current?.clear()}>Bersihkan</Button>
+        <span className="text-xs text-slate-500">Tanda tangani langsung di papan menggunakan jari atau mouse.</span>
       </div>
       <ErrorBox msg={err} />
       <Button type="button" className="w-full" loading={busy} onClick={save}>Simpan & Masuk</Button>
