@@ -43,7 +43,7 @@ export default function Monitor() {
           { key: 'cabang_name', header: 'Cabang', className: 'whitespace-nowrap' },
           { key: 'nama_admin', header: 'Pengaju', className: 'whitespace-nowrap' },
           { key: 'total', header: 'Total', align: 'right', total: 'money', value: (r) => Number(r[r._m.totalField] || 0), render: (r) => formatCurrency(r[r._m.totalField]) },
-          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status, r.status_label), render: (r) => <StatusBadge status={r.status} label={r.status_label} /> },
           { key: 'last_action_at', header: 'Aksi Terakhir', render: (r) => <span className="whitespace-nowrap text-xs">{formatDate(r.last_action_at, true)}</span> },
           {
             key: 'age',

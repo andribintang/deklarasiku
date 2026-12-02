@@ -623,6 +623,21 @@ export function waitingLabels(mod: ModuleDef, doc: DocLike): string[] {
   return out;
 }
 
+/** Gabung daftar nama: "A", "A & B", "A, B & C". */
+export const joinNames = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} & ${xs[xs.length - 1]}`);
+
+/**
+ * Label status untuk ditampilkan. Approval paralel dirinci per approver yang belum menyetujui,
+ * mis. "Menunggu Approval Manajer Operasional & Manajer Finance".
+ */
+export function docStatusLabel(mod: ModuleDef, doc: DocLike): string {
+  if (doc.status === PARALLEL_STATUS) {
+    const waiting = waitingLabels(mod, doc);
+    if (waiting.length) return `Menunggu Approval ${joinNames(waiting)}`;
+  }
+  return STATUS_LABELS[doc.status] || doc.status;
+}
+
 /** Apakah user dengan role & cabang ini wajib bertindak atas dokumen. */
 export function canActOnStep(
   mod: ModuleDef,

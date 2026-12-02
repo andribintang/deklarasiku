@@ -23,7 +23,7 @@ export default function ItemReport() {
     { key: 'doc_date', label: 'Tgl Deklarasi' }, { key: 'doc_number', label: 'No. Pengajuan' }, { key: 'cabang_name', label: 'Cabang' },
     { key: 'tanggal_transaksi', label: 'Tgl Transaksi' }, { key: 'item_keterangan', label: 'Item' }, { key: 'nama_kategori', label: 'Kategori' },
     { key: 'no_akun', label: 'No. Akun' }, { key: 'qty', label: 'Qty' }, { key: 'harga', label: 'Harga' }, { key: 'subtotal', label: 'Subtotal' },
-    { key: 'catatan', label: 'Catatan' }, { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status) },
+    { key: 'catatan', label: 'Catatan' }, { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status, r.status_label) },
     { key: 'is_approved', label: 'Item Disetujui', get: (r: any) => (r.is_approved ? 'Ya' : 'Tidak') },
   ];
   return (
@@ -54,7 +54,7 @@ export default function ItemReport() {
           { key: 'subtotal', header: 'Subtotal', align: 'right', total: 'money', render: (r) => formatCurrency(r.subtotal) },
           { key: 'catatan', header: 'Catatan', hidden: true },
           { key: 'is_approved', header: 'Item Disetujui', hidden: true, value: (r) => (r.is_approved ? 'Ya' : 'Tidak') },
-          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status, r.status_label), render: (r) => <StatusBadge status={r.status} label={r.status_label} /> },
         ]}
       />
     </div>

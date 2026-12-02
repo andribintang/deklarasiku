@@ -222,7 +222,7 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
   const long = headers.filter((f: Field) => wide(f));
   return (
     <>
-      <Kop company={company} title={mod.title} number={doc[mod.numberField]} sub={<div>Status: <b>{statusLabel(doc.status)}</b></div>} />
+      <Kop company={company} title={mod.title} number={doc[mod.numberField]} sub={<div>Status: <b>{statusLabel(doc.status, doc.status_label)}</b></div>} />
       <div className="mb-3 grid grid-cols-2 gap-x-5">
         <Row label="Cabang">{doc.cabang_name}</Row>
         <Row label="Pemohon">{doc.nama_admin}</Row>
@@ -318,7 +318,7 @@ function Kwitansi({ data, company, paper }: { data: any; company: any; paper: Pa
       <div className={cn('mt-6 flex items-end justify-between gap-6 text-[1.15em]', paper === 'A5' && 'flex-col items-stretch')}>
         <div className="shrink-0">
           <div className="inline-block -skew-x-6 border-2 border-black bg-slate-100 px-4 py-2 text-[1.6em] font-bold">{formatCurrency(total)}</div>
-          <div className="mt-1 text-[0.8em] text-slate-600">Status pengajuan: <b>{statusLabel(doc.status)}</b></div>
+          <div className="mt-1 text-[0.8em] text-slate-600">Status pengajuan: <b>{statusLabel(doc.status, doc.status_label)}</b></div>
         </div>
         <div className="grid flex-1 grid-cols-2 gap-4 text-center">
           <div>

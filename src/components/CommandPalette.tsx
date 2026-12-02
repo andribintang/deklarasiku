@@ -20,6 +20,7 @@ interface DocHit {
   module: string;
   cabang: string;
   status: string;
+  status_label?: string;
   icon: LucideIcon;
 }
 
@@ -89,6 +90,7 @@ export default function CommandPalette({
                 module: m.shortTitle,
                 cabang: d.cabang_name || 'Kantor Pusat',
                 status: d.status,
+                status_label: d.status_label,
                 icon: iconOf(m.path),
               })),
             )
@@ -184,7 +186,7 @@ export default function CommandPalette({
                     {d.module} • {d.cabang}
                   </span>
                 </span>
-                <StatusBadge status={d.status} />
+                <StatusBadge status={d.status} label={d.status_label} />
               </button>
             );
           })}

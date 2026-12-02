@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ah, branchScope, HttpError, requireAuth } from '../auth.js';
 import { parseJson, q } from '../db.js';
-import { findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, waitingLabels, type ModuleKey, type Role } from '../../shared/config.js';
+import { docStatusLabel, findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, waitingLabels, type ModuleKey, type Role } from '../../shared/config.js';
 import { actionRequired } from './transactions.js';
 
 export const router = Router();
@@ -106,7 +106,7 @@ router.get(
         ),
         q<any>(`SELECT t.status, COUNT(*) AS n FROM ${m.table} t WHERE t.deleted_at IS NULL AND t.submitted_by = ? GROUP BY t.status`, [user.id]),
         q<any>(
-          `SELECT t.id, t.status, ${col(m.numberField)} AS doc_number, ${col(m.totalField)} AS total, t.nama_admin, c.name AS cabang_name,
+          `SELECT t.id, t.status, t.cabang_id, t.parallel_approvals, c.adh_approval_active, ${col(m.numberField)} AS doc_number, ${col(m.totalField)} AS total, t.nama_admin, c.name AS cabang_name,
              COALESCE(t.last_action_at, t.submitted_at, t.created_at) AS at
            FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE ${live.where}
            ORDER BY at DESC, t.id DESC LIMIT 8`,
@@ -169,7 +169,11 @@ router.get(
         const k = r.status.startsWith('WAITING') ? 'WAITING' : r.status;
         if (k in out.mine) out.mine[k] += Number(r.n);
       }
-      for (const r of recentRows) recent.push({ ...r, module: m.key, total: Number(r.total) });
+      for (const r of recentRows) {
+        const { parallel_approvals, adh_approval_active, ...rest } = r;
+        const status_label = docStatusLabel(m, { ...r, parallel_approvals: parseJson<string[]>(parallel_approvals, []) });
+        recent.push({ ...rest, status_label, module: m.key, total: Number(r.total) });
+      }
 
       // ---- antrean saya
       for (const r of await actionRequired(user, m)) {
@@ -177,6 +181,7 @@ router.get(
           module: m.key,
           id: r.id,
           status: r.status,
+          status_label: r.status_label,
           doc_number: r[m.numberField],
           cabang_name: r.cabang_name,
           nama_admin: r.nama_admin,
@@ -217,13 +222,17 @@ router.get(
     const hasKategori = m.itemFields!.some((x) => x.name === 'kategori_id');
     const rows = await q(
       `SELECT i.*, t.\`${m.numberField}\` AS doc_number, t.\`${m.dateField}\` AS doc_date, t.status, t.nama_admin, t.id AS doc_id,
-        c.name AS cabang_name ${hasKategori ? ', k.nama_kategori' : ''}
+        t.cabang_id, t.parallel_approvals, c.adh_approval_active, c.name AS cabang_name ${hasKategori ? ', k.nama_kategori' : ''}
        FROM ${m.itemsTable} i JOIN ${m.table} t ON t.id = i.parent_id LEFT JOIN cabang c ON c.id = t.cabang_id
        ${hasKategori ? 'LEFT JOIN expense_categories k ON k.id = i.kategori_id' : ''}
        WHERE ${f.where} ${extra.length ? 'AND ' + extra.join(' AND ') : ''}
        ORDER BY t.\`${m.dateField}\` DESC, t.id DESC, i.sort_order LIMIT 20000`,
       params,
     );
+    for (const r of rows as any[]) {
+      r.status_label = docStatusLabel(m, { ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) });
+      delete r.parallel_approvals;
+    }
     res.json(rows);
   }),
 );
@@ -238,17 +247,24 @@ router.get(
     const ft = filters(req, t);
     const rows = await q<any>(
       `SELECT 'BENGKEL' AS jenis, i.tanggal_transaksi AS tanggal, c.name AS cabang_name, t.no_pengajuan, t.status, t.nama_admin,
-          i.item_keterangan AS item, k.nama_kategori, i.no_akun, i.qty, i.harga, i.subtotal AS total, NULL AS nama_vendor, i.catatan, i.is_approved
+          i.item_keterangan AS item, k.nama_kategori, i.no_akun, i.qty, i.harga, i.subtotal AS total, NULL AS nama_vendor, i.catatan, i.is_approved,
+          t.cabang_id, t.parallel_approvals, c.adh_approval_active
         FROM workshop_expense_items i JOIN workshop_expenses t ON t.id = i.parent_id LEFT JOIN cabang c ON c.id = t.cabang_id
         LEFT JOIN expense_categories k ON k.id = i.kategori_id WHERE ${fw.where}
        UNION ALL
        SELECT 'PIHAK KE-3', i.tanggal_transaksi, c.name, t.no_pengajuan, t.status, t.nama_admin,
-          i.item_pekerjaan, k.nama_kategori, i.no_akun, i.qty, i.harga_beli, i.subtotal_beli, i.nama_vendor, i.catatan, i.is_approved
+          i.item_pekerjaan, k.nama_kategori, i.no_akun, i.qty, i.harga_beli, i.subtotal_beli, i.nama_vendor, i.catatan, i.is_approved,
+          t.cabang_id, t.parallel_approvals, c.adh_approval_active
         FROM third_party_expense_items i JOIN third_party_expenses t ON t.id = i.parent_id LEFT JOIN cabang c ON c.id = t.cabang_id
         LEFT JOIN expense_categories k ON k.id = i.kategori_id WHERE ${ft.where}
        ORDER BY tanggal DESC, no_pengajuan LIMIT 20000`,
       [...fw.params, ...ft.params],
     );
+    for (const r of rows) {
+      const { parallel_approvals, adh_approval_active, ...rest } = r;
+      r.status_label = docStatusLabel(r.jenis === 'BENGKEL' ? w : t, { ...rest, adh_approval_active, parallel_approvals: parseJson<string[]>(parallel_approvals, []) });
+      delete r.parallel_approvals;
+    }
     res.json(rows);
   }),
 );

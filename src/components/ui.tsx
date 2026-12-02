@@ -131,15 +131,20 @@ const STATUS_COLORS: Record<string, string> = {
   FINISH: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
   REJECTED: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
 };
-export function StatusBadge({ status }: { status: string }) {
+/** `label`: status_label dari server, mis. "Menunggu Approval Manajer Operasional & Manajer Finance". */
+export function StatusBadge({ status, label }: { status: string; label?: string | null }) {
+  const text = statusLabel(status, label);
+  const long = text.length > 28;
   return (
     <span
+      title={text}
       className={cn(
-        'inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold',
+        'inline-flex px-2 py-0.5 text-xs font-semibold',
+        long ? 'max-w-[15rem] whitespace-normal rounded-lg leading-snug' : 'whitespace-nowrap rounded-full',
         STATUS_COLORS[status] || 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
       )}
     >
-      {statusLabel(status)}
+      {text}
     </span>
   );
 }

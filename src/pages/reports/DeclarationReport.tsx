@@ -26,7 +26,7 @@ export default function DeclarationReport({ kind }: { kind: 'expense' | 'cancel'
   const shown = (rows || []).filter((r) => kind !== 'cancel' || pengganti === 'ALL' || (pengganti === 'EMPTY' ? r.status === 'FINISH' && !r.no_invoice_pengganti : !!r.no_invoice_pengganti));
   const fields = m.headerFields.filter((x) => x.type !== 'file' && x.type !== 'textarea' && x.type !== 'lookup' || x.list);
   const cols = [{ key: 'cabang_name', label: 'Cabang' }, ...fields.map((x) => ({ key: x.name, label: x.label })), { key: 'nama_admin', label: 'Pengaju' },
-    { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status) }, { key: 'finished_at', label: 'Tgl Selesai' }, { key: 'print_status', label: 'Cetak' }];
+    { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status, r.status_label) }, { key: 'finished_at', label: 'Tgl Selesai' }, { key: 'print_status', label: 'Cetak' }];
   return (
     <div>
       <PageHeader title={kind === 'expense' ? 'Report Deklarasi' : 'Report Cancel Invoice'}
@@ -57,7 +57,7 @@ export default function DeclarationReport({ kind }: { kind: 'expense' | 'cancel'
             render: (r) => (x.type === 'money' ? formatCurrency(r[x.name]) : x.type === 'date' ? formatDate(r[x.name]) : r[x.name] ?? '-'),
           })),
           { key: 'nama_admin', header: 'Pengaju', className: 'whitespace-nowrap' },
-          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status, r.status_label), render: (r) => <StatusBadge status={r.status} label={r.status_label} /> },
           { key: 'finished_at', header: 'Selesai', render: (r) => <span className="whitespace-nowrap">{formatDate(r.finished_at)}</span> },
           { key: 'print_status', header: 'Cetak', hidden: true },
         ]}

@@ -462,7 +462,7 @@ export default function Dashboard() {
                               {m.shortTitle} · {r.cabang_name} · {formatDate(r.at, true)}
                             </span>
                           </span>
-                          <StatusBadge status={r.status} />
+                          <StatusBadge status={r.status} label={r.status_label} />
                         </button>
                       </li>
                     );
