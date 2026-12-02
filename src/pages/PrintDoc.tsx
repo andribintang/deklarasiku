@@ -24,6 +24,18 @@ type PaperKey = keyof typeof PAPERS;
 const isEmpty = (v: any) => v === null || v === undefined || String(v).trim() === '';
 const numeric = (f: Field) => ['money', 'number', 'percent'].includes(f.type);
 
+/** Satu kolom tabel cetak; bisa berisi beberapa field yang ditumpuk (baris kedua lebih kecil). */
+type PrintCol = { key: string; label: string; fields: Field[]; num: boolean; sum: boolean };
+/**
+ * Susunan kolom item khusus cetak (agar tabel muat di kertas). Field yang tidak disebut tidak dicetak.
+ * Pihak Ke-3: Item + No. Akun digabung, No. WO + No. Polisi digabung, Nama Vendor & Catatan tidak dicetak.
+ */
+/** Kode pendek yang tidak boleh terpotong ke baris baru */
+const NOWRAP = new Set(['no_work_order', 'no_polisi', 'no_akun', 'plat_nomor']);
+const PRINT_ITEM_COLS: Partial<Record<ModuleKey, string[][]>> = {
+  third_party: [['tanggal_transaksi'], ['item_pekerjaan', 'no_akun'], ['no_work_order', 'no_polisi'], ['vendor_id'], ['qty'], ['harga_beli'], ['subtotal_beli'], ['harga_jual'], ['subtotal_jual']],
+};
+
 /** Cetak formulir resmi (A5–A4) dan kwitansi Fee Mediator, plus simpan/salin sebagai PNG. */
 export default function PrintDoc() {
   const { module, id } = useParams();
@@ -60,24 +72,36 @@ export default function PrintDoc() {
       if (f.type === 'lookup' && f.fill && Object.entries(f.fill).some(([to, from]) => ['nama', 'name'].includes(from) && shownNames.has(to) && !isEmpty(doc[to]))) return false;
       return true;
     });
-    const itemCols = (mod.itemFields || []).filter((f) => f.name !== 'kategori_id');
+    const allItemFields = mod.itemFields || [];
+    const groups = PRINT_ITEM_COLS[mod.key] || allItemFields.filter((f) => f.name !== 'kategori_id').map((f) => [f.name]);
+    const itemCols: PrintCol[] = groups
+      .map((g) => g.map((n) => allItemFields.find((f) => f.name === n)).filter(Boolean) as Field[])
+      .filter((fs) => fs.length)
+      .map((fs) => ({
+        key: fs.map((f) => f.name).join('+'),
+        label: fs.map((f) => f.label).join(' / '),
+        fields: fs,
+        num: fs.length === 1 && numeric(fs[0]),
+        // Kolom subtotal (money hasil hitung) dijumlahkan di baris TOTAL
+        sum: fs.length === 1 && fs[0].type === 'money' && !!fs[0].computed,
+      }));
     const okItems = (items || []).filter((it: any) => it.is_approved);
     const signers = [
       // Fee Mediator tidak mencetak kolom pemohon (TTD: Kabeng & ADH, lalu SM, Ops, Finance)
       ...(mod.key === 'mediator' ? [] : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
-      // Fee Mediator: kolom ADH selalu dicetak (meski approval ADH cabang tidak aktif) agar susunan tetap 2 baris x 3
-      ...(mod.key === 'mediator' ? mod.steps : steps).map((s: any) => {
+      // Semua form: kolom "Mengetahui ADH" selalu dicetak (meski approval ADH cabang tidak aktif, diberi keterangan)
+      ...mod.steps.map((s: any) => {
         const l = logs.filter((x: any) => x.action === 'APPROVE' && x.status_from === s.status);
         const last = l.at(-1);
         const skipped = !steps.some((x: any) => x.status === s.status);
         return {
           // Fee Mediator: "Diajukan Kepala Bengkel" & "Mengetahui ADH"
-          label: mod.key === 'mediator' && s.status === 'WAITING_KABENG' ? 'Diajukan Kepala Bengkel' : mod.key === 'mediator' && s.status === 'WAITING_ADH' ? 'Mengetahui ADH' : `Disetujui ${s.label}`,
+          label: s.status === 'WAITING_ADH' ? 'Mengetahui ADH' : mod.key === 'mediator' && s.status === 'WAITING_KABENG' ? 'Diajukan Kepala Bengkel' : `Disetujui ${s.label}`,
           name: l.map((x: any) => x.user_name).join(' & '),
           role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label,
           sig: last?.signature,
           at: last?.created_at,
-          note: skipped && !l.length ? 'Approval ADH tidak aktif di cabang ini' : '',
+          note: skipped && !l.length ? (s.adhOnly ? 'Approval ADH tidak aktif di cabang ini' : 'Tidak diperlukan') : '',
         };
       }),
     ];
@@ -245,30 +269,47 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
           <Row key={f.name} label={f.label.replace(/\s*\(.*\)$/, '')} full><V f={f} v={doc[f.name]} /></Row>
         ))}
       </div>
-      {itemCols.length > 0 && (
-        <table className="mb-3 w-full border-collapse">
-          <thead>
-            <tr className="bg-slate-100">
-              <th className="border border-black px-1 py-0.5">No</th>
-              {itemCols.map((f: Field) => <th key={f.name} className="border border-black px-1 py-0.5">{f.label}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {okItems.map((it: any, i: number) => (
-              <tr key={it.id}>
-                <td className="border border-black px-1 py-0.5 text-center">{i + 1}</td>
-                {itemCols.map((f: Field) => (
-                  <td key={f.name} className={cn('border border-black px-1 py-0.5', numeric(f) && 'whitespace-nowrap text-right')}><V f={f} v={it[f.name]} /></td>
-                ))}
+      {itemCols.length > 0 && (() => {
+        const firstSum = itemCols.findIndex((c: PrintCol) => c.sum);
+        const cell = 'border border-black px-1 py-0.5';
+        return (
+          <table className="mb-3 w-full border-collapse">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className={cell}>No</th>
+                {itemCols.map((c: PrintCol) => <th key={c.key} className={cell}>{c.label}</th>)}
               </tr>
-            ))}
-            <tr>
-              <td colSpan={itemCols.length} className="border border-black px-1 py-0.5 text-right font-bold">TOTAL</td>
-              <td className="whitespace-nowrap border border-black px-1 py-0.5 text-right font-bold">{formatCurrency(doc[mod.totalField])}</td>
-            </tr>
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {okItems.map((it: any, i: number) => (
+                <tr key={it.id}>
+                  <td className={cn(cell, 'text-center')}>{i + 1}</td>
+                  {itemCols.map((c: PrintCol) => (
+                    <td key={c.key} className={cn(cell, 'break-words', c.num && 'whitespace-nowrap text-right', c.fields.every((f) => f.type === 'date' || NOWRAP.has(f.name)) && 'whitespace-nowrap')}>
+                      {c.fields.map((f, j) => (j === 0 ? <V key={f.name} f={f} v={it[f.name]} /> : !isEmpty(it[f.name]) && <div key={f.name} className="text-[0.85em] text-slate-600"><V f={f} v={it[f.name]} /></div>))}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {firstSum >= 0 ? (
+                <tr>
+                  <td colSpan={firstSum + 1} className={cn(cell, 'text-right font-bold')}>TOTAL</td>
+                  {itemCols.slice(firstSum).map((c: PrintCol) => (
+                    <td key={c.key} className={cn(cell, 'whitespace-nowrap text-right font-bold')}>
+                      {c.sum ? formatCurrency(okItems.reduce((t: number, it: any) => t + (Number(it[c.fields[0].name]) || 0), 0)) : ''}
+                    </td>
+                  ))}
+                </tr>
+              ) : (
+                <tr>
+                  <td colSpan={itemCols.length} className={cn(cell, 'text-right font-bold')}>TOTAL</td>
+                  <td className={cn(cell, 'whitespace-nowrap text-right font-bold')}>{formatCurrency(doc[mod.totalField])}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        );
+      })()}
       {(mod.key === 'mediator' ? [signers.slice(0, 2), signers.slice(2)] : [signers]).map((row: any[], r: number) => (
         <div
           key={r}
