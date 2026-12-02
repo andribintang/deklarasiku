@@ -143,7 +143,7 @@ export default function ApprovalCenter({ only }: { only?: ModuleKey }) {
           { key: 'cabang_name', header: 'Cabang', className: 'whitespace-nowrap' },
           { key: 'nama_admin', header: 'Pengaju', className: 'whitespace-nowrap' },
           { key: 'total', header: 'Total', align: 'right', total: 'money', value: (r) => Number(r[mod.totalField] || 0), render: (r) => formatCurrency(r[mod.totalField]) },
-          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status), render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'status', header: 'Status', value: (r) => statusLabel(r.status, r.status_label), render: (r) => <StatusBadge status={r.status} label={r.status_label} /> },
           {
             key: 'submitted_at',
             header: 'Menunggu',

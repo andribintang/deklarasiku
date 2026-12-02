@@ -6,6 +6,7 @@ import { exec, one, parseJson, pool, q } from '../db.js';
 import {
   actionableSteps,
   approveAsLabels,
+  docStatusLabel,
   approverLabel,
   activeSteps,
   canActOnStep,
@@ -262,6 +263,7 @@ async function loadDoc(m: ModuleDef, id: number) {
   );
   if (!doc) throw new HttpError(404, 'Dokumen tidak ditemukan');
   doc.parallel_approvals = parseJson<string[]>(doc.parallel_approvals, []);
+  doc.status_label = docStatusLabel(m, doc);
   return doc;
 }
 
@@ -386,7 +388,10 @@ export async function actionRequired(user: AuthUser, m: ModuleDef) {
     [...statuses, ...sp],
   );
   return rows
-    .map((r) => ({ ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) }))
+    .map((r) => {
+      const doc = { ...r, parallel_approvals: parseJson<string[]>(r.parallel_approvals, []) };
+      return { ...doc, status_label: docStatusLabel(m, doc) };
+    })
     .filter((r) => canActOnStep(m, r, user));
 }
 
@@ -481,6 +486,7 @@ router.get(
     );
     for (const r of rows) {
       r.parallel_approvals = parseJson<string[]>(r.parallel_approvals, []);
+      r.status_label = docStatusLabel(m, r);
       r.action_required = canActOnStep(m, r, user);
     }
     // Prioritas "Action Required" di atas

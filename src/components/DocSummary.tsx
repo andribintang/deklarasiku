@@ -125,7 +125,7 @@ export function DocHero({ mod, doc }: { mod: ModuleDef; doc: any }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{mod.title}</span>
-            <StatusBadge status={doc.status} />
+            <StatusBadge status={doc.status} label={doc.status_label} />
           </div>
           <div className="mt-1 flex items-center gap-2">
             <span className="font-mono text-lg font-bold tracking-wide text-slate-900 sm:text-xl dark:text-white">{doc[mod.numberField]}</span>

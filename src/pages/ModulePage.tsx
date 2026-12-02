@@ -117,7 +117,7 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
           { key: 'cabang_name', label: 'Cabang' },
           ...mod.headerFields.filter((f) => f.type !== 'file').map((f) => ({ key: f.name, label: f.label })),
           { key: 'nama_admin', label: 'Diajukan Oleh' },
-          { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status) },
+          { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status, r.status_label) },
         ],
         rows,
       },
@@ -144,10 +144,10 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
       {
         key: 'status',
         header: 'Status',
-        value: (r: any) => statusLabel(r.status),
+        value: (r: any) => statusLabel(r.status, r.status_label),
         render: (r: any) => (
           <div className="flex flex-col items-start gap-1">
-            <StatusBadge status={r.status} />
+            <StatusBadge status={r.status} label={r.status_label} />
             {r.action_required && <ActionBadge />}
           </div>
         ),

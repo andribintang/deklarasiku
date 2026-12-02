@@ -12,7 +12,7 @@ const COLS = [
   { key: 'tanggal', label: 'Tanggal' }, { key: 'jenis', label: 'Jenis' }, { key: 'cabang_name', label: 'Cabang' }, { key: 'no_pengajuan', label: 'No. Pengajuan' },
   { key: 'item', label: 'Item' }, { key: 'nama_kategori', label: 'Kategori' }, { key: 'no_akun', label: 'No. Akun' }, { key: 'nama_vendor', label: 'Vendor' },
   { key: 'qty', label: 'Qty' }, { key: 'harga', label: 'Harga' }, { key: 'total', label: 'Total' }, { key: 'catatan', label: 'Catatan' },
-  { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status) },
+  { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status, r.status_label) },
 ];
 
 export default function DailyReport() {

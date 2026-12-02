@@ -21,7 +21,8 @@ export function formatDate(d?: string | null, withTime = false) {
   });
 }
 
-export const statusLabel = (s: string) => STATUS_LABELS[s] || s;
+/** `label` = status_label dari server (approval paralel dirinci per approver yang belum menyetujui). */
+export const statusLabel = (s: string, label?: string | null) => label || STATUS_LABELS[s] || s;
 
 /** Tanggal lokal YYYY-MM-DD (bukan UTC: toISOString di WIB menggeser tanggal mundur 1 hari sebelum jam 07:00) */
 export const localISO = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
