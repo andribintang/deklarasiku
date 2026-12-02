@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
+import { ATTACHMENT_MAX_BYTES, compressImage, fileToDataUrl } from '../lib/image';
 import { api, errMsg } from '../lib/api';
 import { ADMIN_ROLES, isBranchRole, ROLE_LABELS } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
@@ -31,11 +32,9 @@ export default function Profile() {
     setBusy(k);
     try { await fn(); toast.success(ok); await refresh(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); }
   };
-  const uploadSig = (file: File) => {
-    const r = new FileReader();
-    r.onload = () => run('sig', () => api.put('/auth/me', { signature: r.result }), 'Tanda tangan disimpan');
-    r.readAsDataURL(file);
-  };
+  // Gambar tanda tangan dikompres < 150 KB sebelum disimpan (disimpan base64 di database).
+  const uploadSig = (file: File) =>
+    run('sig', async () => api.put('/auth/me', { signature: await fileToDataUrl(await compressImage(file, ATTACHMENT_MAX_BYTES)) }), 'Tanda tangan disimpan');
   return (
     <div className="max-w-3xl space-y-5">
       <PageHeader title="Profil Saya" subtitle={`${user!.display_name} • ${ROLE_LABELS[user!.role]} • ${user!.cabang_name || 'Kantor Pusat'}`} />

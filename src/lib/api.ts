@@ -1,3 +1,4 @@
+import { compressIfImage } from './image';
 import axios from 'axios';
 
 export const TOKEN_KEY = 'bm_token';
@@ -22,6 +23,11 @@ api.interceptors.response.use(
 );
 
 export const errMsg = (e: any) => e?.response?.data?.error || e?.message || 'Terjadi kesalahan';
+
+/** Unggah lampiran: foto dikompres otomatis < 150 KB, PDF dikirim apa adanya. */
+export async function uploadAttachment(file: File): Promise<string> {
+  return uploadFile(await compressIfImage(file));
+}
 
 export async function uploadFile(file: File): Promise<string> {
   const fd = new FormData();

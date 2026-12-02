@@ -58,7 +58,7 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
     sections: [
       { key: 'info', title: 'Informasi Pengajuan', desc: 'Cabang dan tanggal deklarasi', fields: ['__cabang', 'tanggal_deklarasi'] },
       { key: 'items', title: 'Rincian Pengeluaran', desc: 'Daftar pengeluaran operasional bengkel', items: true },
-      { key: 'att', title: 'Lampiran Bukti', desc: 'Foto nota atau PDF, maksimal 5 MB', fields: ['lampiran_url'] },
+      { key: 'att', title: 'Lampiran Bukti', desc: 'Foto nota (dikompres otomatis < 150 KB) atau PDF maks 5 MB', fields: ['lampiran_url'] },
     ],
     itemMode: 'table',
     itemTitleField: 'item_keterangan',
@@ -68,7 +68,7 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
     sections: [
       { key: 'info', title: 'Informasi Pengajuan', desc: 'Cabang dan tanggal deklarasi', fields: ['__cabang', 'tanggal_deklarasi'] },
       { key: 'items', title: 'Rincian Pekerjaan Pihak Ke-3', desc: 'Satu baris untuk setiap pekerjaan vendor', items: true },
-      { key: 'att', title: 'Lampiran Bukti', desc: 'Nota vendor atau PDF, maksimal 5 MB', fields: ['lampiran_url'] },
+      { key: 'att', title: 'Lampiran Bukti', desc: 'Nota vendor: foto (dikompres otomatis < 150 KB) atau PDF maks 5 MB', fields: ['lampiran_url'] },
     ],
     itemMode: 'cards',
     hideInGrid: ['nama_vendor'],

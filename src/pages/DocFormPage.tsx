@@ -25,7 +25,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { api, errMsg, uploadFile } from '../lib/api';
+import { api, errMsg, uploadAttachment, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber, today } from '../lib/utils';
 import { activeSteps, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
@@ -1434,10 +1434,10 @@ function FileDrop({ value, onChange, compact }: { value: any; onChange: (v: any)
   const inputRef = useRef<HTMLInputElement>(null);
   const upload = async (f?: File) => {
     if (!f) return;
-    if (f.size > 5 * 1024 * 1024) return toast.error('Ukuran file maksimal 5 MB');
+    if (!f.type.startsWith('image/') && f.size > 5 * 1024 * 1024) return toast.error('Ukuran file PDF maksimal 5 MB');
     setBusy(true);
     try {
-      onChange(await uploadFile(f));
+      onChange(await uploadAttachment(f));
     } catch (e) {
       toast.error(errMsg(e));
     } finally {
@@ -1482,13 +1482,13 @@ function FileDrop({ value, onChange, compact }: { value: any; onChange: (v: any)
     >
       {busy ? <Loader2 className="h-6 w-6 animate-spin text-brand-600" /> : <UploadCloud className="h-6 w-6 text-slate-400" />}
       <span className="text-slate-500">
-        {busy ? 'Mengunggah…' : (
+        {busy ? 'Mengompres & mengunggah…' : (
           <>
             Tarik file ke sini atau <span className="font-semibold text-brand-700">pilih file</span>
           </>
         )}
       </span>
-      {!compact && <span className="text-xs text-slate-400">JPG, PNG, atau PDF • maks 5 MB</span>}
+      {!compact && <span className="text-xs text-slate-400">Foto dikompres otomatis &lt;150 KB • PDF maks 5 MB</span>}
       <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
     </label>
   );

@@ -5,7 +5,7 @@ import { useAuth, type User } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Button, PasswordInput } from '../components/ui';
-import { compressImage } from '../components/MediatorKit';
+import { ATTACHMENT_MAX_BYTES, compressImage, fileToDataUrl } from '../lib/image';
 
 type Step = 'password' | 'phone' | 'signature';
 
@@ -180,13 +180,6 @@ function PhoneStep() {
   );
 }
 
-const fileToDataUrl = (f: Blob) =>
-  new Promise<string>((ok, bad) => {
-    const r = new FileReader();
-    r.onload = () => ok(String(r.result));
-    r.onerror = () => bad(new Error('File tidak dapat dibaca'));
-    r.readAsDataURL(f);
-  });
 
 function SignatureStep() {
   const { refresh } = useAuth();
@@ -198,7 +191,7 @@ function SignatureStep() {
     if (!f) return;
     setErr('');
     try {
-      setPreview(await fileToDataUrl(await compressImage(f, 150 * 1024)));
+      setPreview(await fileToDataUrl(await compressImage(f, ATTACHMENT_MAX_BYTES)));
     } catch (e) {
       setErr(errMsg(e));
     }
