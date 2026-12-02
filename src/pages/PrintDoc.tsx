@@ -71,7 +71,8 @@ export default function PrintDoc() {
         const last = l.at(-1);
         const skipped = !steps.some((x: any) => x.status === s.status);
         return {
-          label: `Disetujui ${s.label}`,
+          // Fee Mediator: "Diajukan Kepala Bengkel" & "Mengetahui ADH"
+          label: mod.key === 'mediator' && s.status === 'WAITING_KABENG' ? 'Diajukan Kepala Bengkel' : mod.key === 'mediator' && s.status === 'WAITING_ADH' ? 'Mengetahui ADH' : `Disetujui ${s.label}`,
           name: l.map((x: any) => x.user_name).join(' & '),
           role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label,
           sig: last?.signature,
