@@ -697,7 +697,7 @@ export function HistoryTimeline({ logs, actionLabel }: { logs: any[]; actionLabe
                 <b>{l.user_name}</b>
                 <span className="text-xs text-slate-500">{ROLE_LABELS[l.role as keyof typeof ROLE_LABELS] || l.role}</span>
                 <span className="text-slate-600 dark:text-slate-300">{actionLabel[l.action] || l.action}</span>
-                {l.status_to && l.status_from !== l.status_to && <StatusBadge status={l.status_to} />}
+                {l.status_to && l.status_from !== l.status_to && <StatusBadge status={l.status_to} label={l.status_label} />}
                 <span className="ml-auto text-xs text-slate-400">{formatDate(l.created_at, true)}</span>
               </div>
               {l.notes && <div className="mt-1 whitespace-pre-line rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs italic text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">“{l.notes}”</div>}
