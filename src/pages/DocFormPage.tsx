@@ -150,7 +150,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             toast.error(
               d.status === 'DRAFT'
                 ? 'Anda tidak berhak mengubah dokumen ini'
-                : 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak bisa diubah lagi',
+                : mod.autoSubmitApprove
+                  ? 'Pengajuan sedang diproses approver dan tidak bisa diubah lagi'
+                  : 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak bisa diubah lagi',
             );
             navigate(`${mod.path}?id=${editId}`, { replace: true });
             return;
@@ -556,7 +558,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         editMode === 'superadmin'
           ? 'Perubahan tersimpan dan tercatat di riwayat'
           : editMode === 'resubmit'
-            ? 'Pengajuan berhasil dikirim ulang ke Kepala Bengkel'
+            ? mod.autoSubmitApprove
+              ? 'Pengajuan berhasil dikirim ulang ke approver'
+              : 'Pengajuan berhasil dikirim ulang ke Kepala Bengkel'
             : submit
               ? 'Pengajuan berhasil dikirim'
               : 'Draft tersimpan',
@@ -628,7 +632,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const steps = activeSteps(mod, !!Number(cabang?.adh_approval_active));
   const flowSteps = [
     { label: 'Anda', sub: 'mengajukan', active: true, par: false },
-    ...steps.map((st, i) => ({
+    // Tanpa approval Kabeng (autoSubmitApprove): tahap pengaju tidak ditampilkan, langsung approval paralel
+    ...steps.filter((_, i) => !(mod.autoSubmitApprove && i === 0)).map((st, j, arr) => ({ st, i: j + steps.length - arr.length })).map(({ st, i }) => ({
       label: st.label,
       sub: mod.kabengAutoApprove && user?.role === 'KABENG' && st.status === 'WAITING_KABENG' ? 'otomatis (Anda)' : st.itemVerification ? 'verifikasi item' : i > 0 ? 'paralel' : '',
       active: false,
@@ -1155,6 +1160,11 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                 <>
                   <b>Mode koreksi Super Admin.</b> Status <b>{STATUS_LABELS[docStatus] || docStatus}</b> dan persetujuan yang sudah ada tidak
                   berubah. Item yang sudah ditolak approver tetap ditolak, total dihitung ulang, dan perubahan dicatat di riwayat persetujuan.
+                </>
+              ) : mod.autoSubmitApprove ? (
+                <>
+                  <b>Ubah & kirim ulang.</b> Setelah disimpan, pengajuan langsung dikirim ulang ke semua approver (persetujuan sebelumnya
+                  diulang dari awal) dan tercatat di riwayat.
                 </>
               ) : (
                 <>

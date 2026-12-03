@@ -109,6 +109,8 @@ export interface Field {
   maxFiles?: number;
   /** Untuk type file: hanya foto, dikompres otomatis hingga ukuran ini (KB) */
   imageMaxKB?: number;
+  /** Untuk type lookup: hasil `fill` hanya mengisi field tujuan yang masih kosong di server (nilai yang diubah user dipertahankan) */
+  fillEditable?: boolean;
 }
 
 /** Daftar URL dari nilai field file (multi foto disimpan dipisah baris baru). */
@@ -136,7 +138,8 @@ export type ModuleKey =
   | 'sparepart'
   | 'mediator'
   | 'service_activity'
-  | 'cancel_invoice';
+  | 'cancel_invoice'
+  | 'sparepart_stock';
 
 export interface ModuleDef {
   key: ModuleKey;
@@ -162,6 +165,13 @@ export interface ModuleDef {
   numberFormat?: 'sequence' | 'random';
   /** Pengajuan oleh Kabeng: tahap Kabeng tercatat disetujui otomatis */
   kabengAutoApprove?: boolean;
+  /**
+   * Tanpa approval Kepala Bengkel: tahap pertama (pengaju) tercatat disetujui otomatis saat dikirim oleh siapa pun,
+   * dokumen langsung masuk approval paralel. Pengajuan yang ditolak boleh diubah & dikirim ulang oleh pengaju.
+   */
+  autoSubmitApprove?: boolean;
+  /** Validasi tambahan atas header saat dikirim (pesan error, atau null bila valid) */
+  validateHeader?: (header: Record<string, any>) => string | null;
   /** Role tambahan yang menerima notifikasi in-app saat pengajuan dikirim */
   notifyRolesOnSubmit?: Role[];
   /** Role yang tidak boleh membuka modul */
@@ -222,6 +232,9 @@ const txt = (v: unknown) => String(v ?? '').trim();
 /** Daftar nilai unik (urutan kemunculan) digabung koma, dipotong agar muat VARCHAR(255) */
 const joinUniq = (xs: unknown[]) => [...new Set(xs.map(txt).filter(Boolean))].join(', ').slice(0, 255);
 const approved = (it: Record<string, any>) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved) || it.is_approved === true;
+
+/** Pilihan Sumber Barang di Input Stok Spare Part ("Lainnya" = diketik di Sumber Lainnya) */
+export const SUMBER_STOK = ['Program LCR', 'Program Oli Gratis', 'Lainnya'];
 
 const kabeng = (trigger: string): FlowStep => ({
   status: 'WAITING_KABENG',
@@ -581,6 +594,64 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'no_invoice_pengganti', label: 'No. Invoice Pengganti', type: 'text', computed: true, list: true },
     ],
   },
+  sparepart_stock: {
+    key: 'sparepart_stock',
+    title: 'Pengajuan Input Stok Spare Part',
+    shortTitle: 'Input Stok Part',
+    path: '/sparepart-stock',
+    table: 'sparepart_stock_inputs',
+    itemsTable: 'sparepart_stock_input_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal',
+    prefix: 'ISP',
+    createRoles: ['ADMIN_CABANG', 'KABENG', 'SUPER_ADMIN'],
+    autoSubmitApprove: true,
+    steps: [
+      // Tahap pengaju: tercatat otomatis saat dikirim (tanpa approval Kepala Bengkel)
+      { status: 'WAITING_KABENG', label: 'Pengaju', roles: ['KABENG', 'ADMIN_CABANG'] },
+      { status: 'WAITING_HO', label: 'Koordinator HO', roles: ['KOORDINATOR_HO'] },
+      { status: 'WAITING_SERVICE_MANAGER', label: 'Service Manager', roles: ['SERVICE_MANAGER'] },
+      { status: 'WAITING_FINANCE', label: 'Manajer Finance', roles: ['FINANCE_MANAGER'] },
+    ],
+    triggers: { submit: 'SPAREPART_STOCK_SUBMIT', finish: 'SPAREPART_STOCK_FINISH' },
+    totalField: 'grand_total',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
+      { name: 'sumber_barang', label: 'Sumber Barang', type: 'select', options: SUMBER_STOK, required: true, list: true },
+      { name: 'sumber_lainnya', label: 'Sumber Lainnya', type: 'text', uppercase: true, placeholder: 'Ketik sumber barang' },
+      { name: 'total_qty', label: 'Total Qty', type: 'number', computed: true, list: true },
+      { name: 'grand_total_beli', label: 'Total Harga Beli', type: 'money', computed: true },
+      { name: 'grand_total', label: 'Total (Harga Jual)', type: 'money', computed: true, list: true },
+      { name: 'lampiran_url', label: 'Lampiran', type: 'file' },
+    ],
+    validateHeader(h) {
+      if (h.sumber_barang === 'Lainnya' && !txt(h.sumber_lainnya)) return 'Sumber Lainnya wajib diisi bila Sumber Barang = Lainnya';
+      return null;
+    },
+    itemTitle: 'Rincian Item',
+    itemFields: [
+      { name: 'part_number', label: 'Part Number', type: 'lookup', lookup: 'master_parts', fill: { description: 'description', harga_beli: 'cost', harga_jual: 'het' }, fillEditable: true, required: true, uppercase: true },
+      { name: 'description', label: 'Description', type: 'text', required: true, uppercase: true },
+      { name: 'qty', label: 'Qty', type: 'number', required: true, default: 1 },
+      { name: 'harga_beli', label: 'Harga Beli', type: 'money' },
+      { name: 'harga_jual', label: 'Harga Jual', type: 'money', required: true },
+      { name: 'subtotal', label: 'Sub Total', type: 'money', computed: true },
+    ],
+    compute(h, items) {
+      // Sub Total = Qty x Harga Jual. Total Harga Beli = jumlah Qty x Harga Beli (Harga Beli opsional)
+      for (const it of items) {
+        // Harga Beli 0 (mis. Cost master kosong) dianggap belum diisi
+        if (filled(it.harga_beli) && !num(it.harga_beli)) it.harga_beli = null;
+        it.subtotal = round(num(it.qty) * num(it.harga_jual));
+      }
+      const ok = items.filter(approved);
+      h.total_qty = round(ok.reduce((s, it) => s + num(it.qty), 0));
+      h.grand_total_beli = round(ok.reduce((s, it) => s + num(it.qty) * num(it.harga_beli), 0));
+      h.grand_total = round(ok.reduce((s, it) => s + num(it.subtotal), 0));
+      if ('sumber_barang' in h && h.sumber_barang !== 'Lainnya') h.sumber_lainnya = null;
+    },
+  },
 };
 
 export const MODULE_LIST = Object.values(MODULES);
@@ -717,6 +788,8 @@ export function docStatusLabel(mod: ModuleDef, doc: DocLike): string {
     const waiting = waitingLabels(mod, doc);
     if (waiting.length) return `Menunggu Approval (${joinNames(waiting)})`;
   }
+  // Tanpa approval Kabeng: tahap pertama hanya penanda pengajuan dikirim
+  if (mod.autoSubmitApprove && doc.status === mod.steps[0]?.status) return 'Diajukan';
   return STATUS_LABELS[doc.status] || doc.status;
 }
 
@@ -796,6 +869,8 @@ export const TRIGGER_EVENTS = [
   'SERVICE_ACTIVITY_KABENG_APPROVE',
   'SERVICE_ACTIVITY_HO_APPROVE',
   'SERVICE_ACTIVITY_FINISH',
+  'SPAREPART_STOCK_SUBMIT',
+  'SPAREPART_STOCK_FINISH',
   'REQUEST_REVISION',
   'REQUEST_REJECT',
 ] as const;

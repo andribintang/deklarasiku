@@ -17,6 +17,7 @@ import {
   Keyboard,
   Lightbulb,
   Package,
+  PackagePlus,
   Paperclip,
   Pencil,
   Printer,
@@ -133,6 +134,39 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       'Setiap kotak vendor menampilkan subtotal sendiri; di detail dan cetakan item dikelompokkan per vendor beserta Nomor APR-nya.',
     ],
     print: 'Tombol Cetak di detail dokumen membuka formulir resmi dengan tanda tangan digital.',
+  },
+  sparepart_stock: {
+    icon: PackagePlus,
+    menu: 'Pengajuan › Input Stok Spare Part',
+    when: 'Untuk memasukkan stok spare part yang diterima cabang di luar pembelian biasa, misalnya dari Program LCR atau Program Oli Gratis.',
+    sections: [
+      {
+        title: 'Informasi Pengajuan',
+        rows: [
+          ['Cabang dan Tanggal', 'Cabang dan tanggal pengajuan.', true],
+          ['Sumber Barang', <>Pilih <b>Program LCR</b>, <b>Program Oli Gratis</b>, atau <b>Lainnya</b>.</>, true],
+          ['Sumber Lainnya', 'Muncul dan wajib diisi bila Sumber Barang = Lainnya. Ketik sumber barangnya.'],
+        ],
+      },
+      {
+        title: 'Rincian Item (satu baris per part)',
+        rows: [
+          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Description, Harga Beli (Cost) dan Harga Jual (HET) terisi otomatis. Part yang belum ada di master boleh diketik manual.', true],
+          ['Description', 'Nama part, huruf otomatis kapital. Boleh diubah.', true],
+          ['Qty', 'Jumlah part.', true],
+          ['Harga Beli', 'Opsional. Terisi dari Cost master bila ada, boleh diubah.'],
+          ['Harga Jual', 'Terisi dari HET master bila ada, boleh diubah.', true],
+          ['Sub Total', 'Dihitung otomatis: Qty × Harga Jual.'],
+        ],
+      },
+    ],
+    attachment: 'Lampiran opsional: foto (otomatis dikompres di bawah 150 KB) atau PDF maksimal 5 MB, misalnya surat program atau bukti terima barang.',
+    rules: [
+      <>Tanpa approval Kepala Bengkel: klik <b>Ajukan</b> langsung mengirim ke Koordinator HO, Service Manager, dan Manajer Finance sekaligus (paralel).</>,
+      'Total = jumlah Sub Total semua baris. Total Harga Beli = jumlah Qty × Harga Beli (informasi).',
+      <>Jika ditolak, pengaju bisa <b>Ubah & Kirim Ulang</b>. Selama masih menunggu approval, pengajuan tidak bisa diubah.</>,
+    ],
+    print: 'Tombol Cetak membuka formulir resmi: tabel item dengan baris TOTAL, lalu tanda tangan Diajukan oleh, Mengetahui ADH (tanda tangan basah), Koordinator HO, Service Manager, dan Manajer Finance.',
   },
   mediator: {
     icon: HandCoins,
@@ -487,8 +521,12 @@ function ModuleTab({ k, canCreate }: { k: ModuleKey; canCreate: boolean }) {
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <Chip tone="slate">{m.noDraft ? 'Ajukan' : 'Draft → Ajukan'}</Chip>
           <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-          <Chip tone="amber">{kabeng.label}</Chip>
-          <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+          {!m.autoSubmitApprove && (
+            <>
+              <Chip tone="amber">{kabeng.label}</Chip>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            </>
+          )}
           <span className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-dashed border-brand-300 p-1 dark:border-brand-800">
             {rest.map((s) => (
               <Chip key={s.status + s.label} tone="brand">
@@ -501,8 +539,14 @@ function ModuleTab({ k, canCreate }: { k: ModuleKey; canCreate: boolean }) {
           <Chip tone="green">Selesai</Chip>
         </div>
         <p className="mt-1.5 text-xs text-slate-500">
+          {m.autoSubmitApprove ? (
+            <>Tanpa pemeriksaan Kepala Bengkel: setelah diajukan, approver di kotak putus-putus menyetujui bersamaan; dokumen Selesai setelah semuanya menyetujui.</>
+          ) : (
+            <>
           Kepala Bengkel memeriksa lebih dulu{m.itemFields ? ' dan mencentang setiap item' : ''}. Setelah itu approver di kotak putus-putus menyetujui
           bersamaan; dokumen Selesai setelah semuanya menyetujui. ADH hanya ikut bila cabang Anda mengaktifkan approval ADH.
+            </>
+          )}
         </p>
       </div>
 

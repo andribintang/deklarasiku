@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { Copy, FileText, ImageDown, Printer, Receipt, X } from 'lucide-react';
 import { toBlob } from 'html-to-image';
 import { api } from '../lib/api';
-import { cn, formatCurrency, formatDate, statusLabel, terbilang } from '../lib/utils';
+import { cn, formatCurrency, formatDate, formatNumber, statusLabel, terbilang } from '../lib/utils';
 import { groupItems, MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { displayValue, useLookup } from '../components/FieldInput';
 import { Button, Spinner, useToast } from '../components/ui';
@@ -25,7 +25,20 @@ const isEmpty = (v: any) => v === null || v === undefined || String(v).trim() ==
 const numeric = (f: Field) => ['money', 'number', 'percent'].includes(f.type);
 
 /** Satu kolom tabel cetak; bisa berisi beberapa field yang ditumpuk (baris kedua lebih kecil). */
-type PrintCol = { key: string; label: string; fields: Field[]; num: boolean; sum: boolean };
+type PrintCol = { key: string; label: string; fields: Field[]; num: boolean; sum: boolean; total?: (rows: any[]) => string };
+const nz = (v: unknown) => Number(v) || 0;
+/** Isi baris TOTAL selain kolom subtotal (default: kolom money hasil hitung dijumlahkan). */
+const PRINT_TOTALS: Partial<Record<ModuleKey, Record<string, (rows: any[]) => string>>> = {
+  // Input Stok Spare Part: TOTAL Qty dan Total Harga Beli (Qty × Harga Beli)
+  sparepart_stock: {
+    qty: (rows) => formatNumber(rows.reduce((t, it) => t + nz(it.qty), 0)),
+    harga_beli: (rows) => formatCurrency(rows.reduce((t, it) => t + nz(it.qty) * nz(it.harga_beli), 0)),
+  },
+};
+/** Kalimat penutup sebelum tanda tangan (kota diambil dari nama cabang). */
+const PRINT_CLOSING: Partial<Record<ModuleKey, string>> = {
+  sparepart_stock: 'Demikian pengajuan ini kami buat.\nAtas perhatiannya kami ucapkan terima kasih.',
+};
 /**
  * Susunan kolom item khusus cetak (agar tabel muat di kertas). Field yang tidak disebut tidak dicetak.
  * Pihak Ke-3: Item + No. Akun digabung, No. WO + No. Polisi digabung, Nama Vendor & Catatan tidak dicetak.
@@ -86,15 +99,22 @@ export default function PrintDoc() {
         fields: fs,
         num: fs.length === 1 && numeric(fs[0]),
         // Kolom subtotal (money hasil hitung) dijumlahkan di baris TOTAL
-        sum: fs.length === 1 && fs[0].type === 'money' && !!fs[0].computed,
+        sum: fs.length === 1 && ((fs[0].type === 'money' && !!fs[0].computed) || !!PRINT_TOTALS[mod.key]?.[fs[0].name]),
+        total: fs.length === 1 ? PRINT_TOTALS[mod.key]?.[fs[0].name] : undefined,
       }));
     const okItems = (items || []).filter((it: any) => it.is_approved);
     const itemGroups = groupItems(mod, okItems);
+    const lastSubmit = logs.filter((x: any) => x.action === 'SUBMIT' || x.action === 'RESUBMIT').at(-1);
     const signers = [
       // Fee Mediator tidak mencetak kolom pemohon (TTD: Kabeng & ADH, lalu SM, Ops, Finance)
-      ...(mod.key === 'mediator' ? [] : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
+      ...(mod.key === 'mediator'
+        ? []
+        : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: (mod.autoSubmitApprove && lastSubmit && ROLE_LABELS[lastSubmit.role as keyof typeof ROLE_LABELS]) || 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
+      // Modul tanpa tahap ADH: kolom "Mengetahui ADH" tetap dicetak kosong untuk tanda tangan basah
+      ...(mod.steps.some((s) => s.adhOnly) ? [] : [{ label: 'Mengetahui ADH', name: '', role: 'ADH', sig: undefined, at: undefined, note: '' }]),
       // Semua form: kolom "Mengetahui ADH" selalu dicetak (meski approval ADH cabang tidak aktif, diberi keterangan)
-      ...mod.steps.map((s: any) => {
+      // Tahap pengaju yang tercatat otomatis (autoSubmitApprove) sudah diwakili kolom "Diajukan oleh"
+      ...mod.steps.filter((_, i) => !(mod.autoSubmitApprove && i === 0)).map((s: any) => {
         const l = logs.filter((x: any) => x.action === 'APPROVE' && x.status_from === s.status);
         const last = l.at(-1);
         const skipped = !steps.some((x: any) => x.status === s.status);
@@ -283,7 +303,7 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
             <td colSpan={firstSum + 1} className={cn(cell, 'text-right', bold && 'font-bold')}>{label}</td>
             {itemCols.slice(firstSum).map((c: PrintCol) => (
               <td key={c.key} className={cn(cell, 'whitespace-nowrap text-right', bold && 'font-bold')}>
-                {c.sum ? formatCurrency(rows.reduce((t: number, it: any) => t + (Number(it[c.fields[0].name]) || 0), 0)) : ''}
+                {c.total ? c.total(rows) : c.sum ? formatCurrency(rows.reduce((t: number, it: any) => t + (Number(it[c.fields[0].name]) || 0), 0)) : ''}
               </td>
             ))}
           </tr>
@@ -332,6 +352,16 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
           </table>
         );
       })()}
+      {PRINT_CLOSING[mod.key] && (
+        <div className="mt-2 whitespace-pre-line">
+          {PRINT_CLOSING[mod.key]}
+          <div className="mt-2 font-semibold">
+            {String(doc.cabang_name || '').replace(/^(AHASS|CABANG)\s+/i, '')}
+            {doc.cabang_name ? ', ' : ''}
+            {formatDate(doc[mod.dateField])}
+          </div>
+        </div>
+      )}
       {(mod.key === 'mediator' ? [signers.slice(0, 2), signers.slice(2)] : [signers]).map((row: any[], r: number) => (
         <div
           key={r}

@@ -228,7 +228,9 @@ export default function DocDetail({
             onClick={() => onEdit(doc.id)}
             title={
               p.editMode === 'resubmit'
-                ? 'Belum ditandatangani Kepala Bengkel: ubah lalu kirim ulang'
+                ? mod.autoSubmitApprove
+                  ? 'Ubah lalu kirim ulang ke approver'
+                  : 'Belum ditandatangani Kepala Bengkel: ubah lalu kirim ulang'
                 : p.editMode === 'superadmin' && doc.status !== 'DRAFT'
                   ? 'Koreksi Super Admin: status & persetujuan tetap, perubahan dicatat'
                   : undefined
@@ -275,7 +277,7 @@ export default function DocDetail({
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"><b>Catatan revisi:</b> {doc.revision_notes}</div>
           )}
 
-          <ApprovalStepper data={data} />
+          <ApprovalStepper data={data} mod={mod} />
 
           {mod.key === 'cancel_invoice' && (
             <InvoiceHighlight

@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   MapPin,
   Package,
+  PackagePlus,
   Pencil,
   RotateCcw,
   Send,
@@ -99,6 +100,8 @@ function headline(mod: ModuleDef, d: any): { title?: string; sub?: string } {
       return { title: d.nama_mediator, sub: d.alamat_instansi };
     case 'sparepart':
       return { title: d.supplier, sub: d.nomor_apr ? `APR ${d.nomor_apr}` : undefined };
+    case 'sparepart_stock':
+      return { title: d.sumber_barang === 'Lainnya' && d.sumber_lainnya ? d.sumber_lainnya : d.sumber_barang, sub: 'Sumber barang' };
     case 'cancel_invoice':
       return { title: d.nama_konsumen, sub: [d.no_polisi, d.no_work_order && `WO ${d.no_work_order}`].filter(Boolean).join(' • ') };
     default:
@@ -113,6 +116,7 @@ const TOTAL_LABEL: Record<string, string> = {
   mediator: 'Total Fee',
   service_activity: 'Total Pengeluaran',
   cancel_invoice: 'Nominal Invoice',
+  sparepart_stock: 'Total Harga Jual',
 };
 
 export function DocHero({ mod, doc }: { mod: ModuleDef; doc: any }) {
@@ -151,7 +155,9 @@ export function DocHero({ mod, doc }: { mod: ModuleDef; doc: any }) {
 }
 
 // ---------------------------------------------------------------- Stepper alur approval
-export function ApprovalStepper({ data }: { data: any }) {
+export function ApprovalStepper({ data, mod }: { data: any; mod?: ModuleDef }) {
+  // Tanpa approval Kabeng: tahap pertama (pengaju) sudah diwakili node "Pengajuan"
+  const auto = !!mod?.autoSubmitApprove;
   const doc = data.doc;
   const steps: any[] = data.steps;
   const isParallel = doc.status === PARALLEL_STATUS;
@@ -173,6 +179,7 @@ export function ApprovalStepper({ data }: { data: any }) {
     },
   ];
   steps.forEach((s, i) => {
+    if (auto && i === 0) return;
     const done = doc.status === 'FINISH' || (isParallel ? i === 0 || stepDone(s, approvals) : curIdx > -1 && i < curIdx);
     const active = !rejected && !draft && (isParallel ? i > 0 && !done : i === curIdx);
     const log = lastApprove(s.status);
@@ -213,7 +220,7 @@ export function ApprovalStepper({ data }: { data: any }) {
     <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Alur Persetujuan</span>
-        {steps.length > 2 && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">setelah Kabeng: paralel</span>}
+        {steps.length > 2 && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">{auto ? 'approval paralel' : 'setelah Kabeng: paralel'}</span>}
       </div>
       <ol className="flex flex-wrap items-stretch gap-2">
         {nodes.map((nd, i) => (
@@ -463,6 +470,26 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
     );
   }
 
+  if (mod.key === 'sparepart_stock') {
+    const qty = items.reduce((s, it) => s + n(it.qty), 0);
+    return (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <Stat label="Total Harga Jual" icon={<Banknote className="h-3.5 w-3.5" />} tone="brand" value={formatCurrency(n(d.grand_total))} sub="Jumlah Sub Total (Qty × Harga Jual)" />
+        <Stat label="Total Harga Beli" icon={<Wallet className="h-3.5 w-3.5" />} value={formatCurrency(n(d.grand_total_beli))} sub={n(d.grand_total_beli) ? 'Jumlah Qty × Harga Beli' : 'Harga beli belum diisi'} />
+        <Stat
+          label="Jumlah Part"
+          icon={<PackagePlus className="h-3.5 w-3.5" />}
+          value={items.length}
+          sub={
+            <>
+              <ItemsInfo items={items} /> • {formatNumber(qty)} pcs
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
   if (mod.key === 'mediator') {
     const cash = String(d.payment_method || '').toUpperCase() === 'CASH';
     return (
@@ -535,6 +562,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
 const SHOWN_ELSEWHERE: Record<string, string[]> = {
   workshop: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total'],
   third_party: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total_beli', 'grand_total_jual'],
+  sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty'],
   sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
   mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
   service_activity: [

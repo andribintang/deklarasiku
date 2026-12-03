@@ -52,6 +52,7 @@ const n = (v: unknown) => Number(v) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const has = (v: unknown) => v !== null && v !== undefined && v !== '';
 const isCash = (h: H) => String(h.payment_method || '').toUpperCase() === 'CASH';
+const isSumberLain = (h: H) => h.sumber_barang === 'Lainnya';
 
 export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   workshop: {
@@ -165,6 +166,22 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
       { label: 'Actual Revenue', get: (h) => n(h.actual_revenue) },
       { label: 'Laba Operasional', get: (h) => n(h.laba_operasional) },
     ],
+  },
+  sparepart_stock: {
+    sections: [
+      { key: 'info', title: 'Informasi Pengajuan', desc: 'Cabang, tanggal, dan sumber barang', fields: ['__cabang', 'tanggal', 'sumber_barang', 'sumber_lainnya'] },
+      { key: 'items', title: 'Rincian Item', desc: 'Part dari Master Spare Part terisi otomatis; Sub Total = Qty × Harga Jual', items: true },
+      { key: 'att', title: 'Lampiran', desc: 'Opsional: foto (dikompres otomatis < 150 KB) atau PDF maks 5 MB', fields: ['lampiran_url'] },
+    ],
+    itemMode: 'table',
+    itemTitleField: 'description',
+    itemTotalField: 'subtotal',
+    summary: [
+      { label: 'Total Qty', get: (h) => n(h.total_qty), kind: 'number' },
+      { label: 'Total Harga Beli', get: (h) => n(h.grand_total_beli) },
+    ],
+    visibleWhen: { sumber_lainnya: isSumberLain },
+    requiredWhen: { sumber_lainnya: isSumberLain },
   },
   cancel_invoice: {
     sections: [
