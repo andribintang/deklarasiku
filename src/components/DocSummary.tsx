@@ -34,10 +34,11 @@ import { FORM_LAYOUTS } from '../lib/formLayout';
 import { cn, formatCurrency, formatDate, formatNumber } from '../lib/utils';
 import { displayValue, useLookup } from './FieldInput';
 import { StatusBadge, useToast } from './ui';
+import { isImageUrl, useLightbox } from './Lightbox';
 
 const n = (v: unknown) => Number(v) || 0;
 const pct = (a: number, b: number) => (b ? (a / b) * 100 : 0);
-const isImage = (u: string) => /\.(jpe?g|png|webp|gif|bmp|heic)(\?|$)/i.test(u);
+const isImage = isImageUrl;
 
 /** Salin teks ke clipboard (fallback untuk browser lama / non-HTTPS). */
 export async function copyText(text: string) {
@@ -594,13 +595,26 @@ function LookupValue({ f, v }: { f: Field; v: any }) {
   return <>{displayValue(f, v, rows)}</>;
 }
 
-function Attachments({ urls }: { urls: string[] }) {
+function Attachments({ urls, title }: { urls: string[]; title?: string }) {
+  const lb = useLightbox(title);
   if (!urls.length) return <span className="text-slate-400">Tidak ada lampiran</span>;
   return (
     <div className="flex flex-wrap gap-2">
+      {lb.node}
       {urls.map((u, i) =>
         isImage(u) ? (
-          <a key={u} href={u} target="_blank" rel="noreferrer" title="Buka foto" className="group relative block h-24 w-32 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+          <a
+            key={u}
+            href={u}
+            title="Lihat foto"
+            onClick={(e) => {
+              if (e.ctrlKey || e.metaKey) return;
+              e.preventDefault();
+              const imgs = urls.filter(isImage);
+              lb.show(imgs, imgs.indexOf(u));
+            }}
+            className="group relative block h-24 w-32 cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
+          >
             <img src={u} alt={`Lampiran ${i + 1}`} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />
             <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-medium text-white">Foto {i + 1}</span>
           </a>
@@ -615,7 +629,7 @@ function Attachments({ urls }: { urls: string[] }) {
 }
 
 function FieldValue({ f, v }: { f: Field; v: any }) {
-  if (f.type === 'file') return <Attachments urls={fileUrls(v)} />;
+  if (f.type === 'file') return <Attachments urls={fileUrls(v)} title={f.label} />;
   if (f.name === 'tim_peserta') {
     const rows = String(v ?? '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
     if (!rows.length) return <>-</>;

@@ -8,6 +8,7 @@ import { LOOKUPS, type Field, type LookupKey } from '../../shared/config';
 import { useToast } from './ui';
 import MultiPicker from './MultiPicker';
 import { APP_PAGES, pageLabel, splitPages } from '../../shared/pages';
+import { AttachmentLink } from './Lightbox';
 
 const PAGE_ITEMS = APP_PAGES.map((p) => ({ value: p.path, label: p.label, sub: p.path, group: p.group }));
 
@@ -221,9 +222,9 @@ function FileInput({ value, onChange, disabled }: { value: any; onChange: (v: an
   return (
     <div className="flex items-center gap-2">
       {value && (
-        <a href={value} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-brand-700 underline">
+        <AttachmentLink href={value} className="inline-flex items-center gap-1 text-sm text-brand-700 underline">
           <Paperclip className="h-4 w-4" /> Lihat file
-        </a>
+        </AttachmentLink>
       )}
       {!disabled && (
         <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
