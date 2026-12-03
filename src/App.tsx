@@ -56,7 +56,7 @@ export default function App() {
         </div>
       </div>
     );
-  // Onboarding setelah login: HP, cabang, dan tanda tangan wajib; ganti password awal opsional.
+  // Onboarding setelah login: ganti password awal, HP, cabang, dan tanda tangan wajib.
   // Dilewati saat Super Admin sedang impersonasi agar tidak mengisi data milik user lain.
   if (!user.impersonated_by && profileGaps(user, offerPwChange).length) return <CompleteProfile />;
 

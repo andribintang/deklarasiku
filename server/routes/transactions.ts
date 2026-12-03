@@ -1063,6 +1063,7 @@ router.post(
     if (doc.status !== 'FINISH') throw new HttpError(400, 'Invoice pengganti hanya untuk pengajuan yang sudah selesai');
     if (doc.submitted_by !== user.id && !['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role))
       throw new HttpError(403, 'Tidak berhak');
+    if (!canView(user, doc)) throw new HttpError(403, 'Bukan dokumen cabang Anda');
     const no = String(req.body?.no_invoice_pengganti || '').trim().toUpperCase();
     if (!no) throw new HttpError(400, 'Nomor invoice pengganti wajib diisi');
     if (no !== invNo(doc.no_invoice_pengganti)) await replacementGuard(doc, no);

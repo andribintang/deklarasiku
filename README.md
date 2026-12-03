@@ -71,7 +71,7 @@ Tahap di dalam `[ ]` berjalan **paralel** setelah Kepala Bengkel menyetujui (sta
    npm run db:migrate
    npm run db:seed
    ```
-5. `npm run dev` lalu buka http://localhost:3000 dan login `superadmin@bintangmotor.local` / `admin123` (segera ganti password di menu Profil).
+5. `npm run dev` lalu buka http://localhost:3000 dan login `superadmin@bintangmotor.local` / `admin123` (aplikasi langsung meminta password baru).
 
 ## Deploy ke VPS — cara cepat (satu perintah)
 

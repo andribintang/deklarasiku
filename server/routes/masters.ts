@@ -153,6 +153,12 @@ router.delete(
   ah(async (req, res) => {
     const def = getMaster(req.params.key, req, 'delete');
     if (def.table === 'mediators') await assertMediatorDeletable(Number(req.params.id), req.user!);
+    else if (def.branchScoped && isBranchRole(req.user!.role)) {
+      // Kepala Bengkel hanya boleh menghapus data milik cabangnya sendiri (data "Semua cabang" khusus HO)
+      const existing = await one<any>(`SELECT cabang_id FROM ${def.table} WHERE id = ?`, [req.params.id]);
+      if (!existing) throw new HttpError(404, 'Data tidak ditemukan');
+      if (!existing.cabang_id || !req.user!.cabang_ids.includes(Number(existing.cabang_id))) throw new HttpError(403, 'Bukan data cabang Anda');
+    }
     await exec(`DELETE FROM ${def.table} WHERE id = ?`, [req.params.id]);
     res.json({ ok: true });
   }),

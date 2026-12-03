@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
+import { detectFile, notifyByUser } from '../security.js';
+import { passwordProblem } from '../../shared/password.js';
 import { ah, hashPassword, HttpError, normalizePhone, requireAuth, requireImpersonator, requireRole } from '../auth.js';
 import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js';
 import { env } from '../env.js';
@@ -58,6 +60,8 @@ function cleanLoginBg(b: any) {
 router.get('/health', (_req, res) => res.json({ status: 'ok' }));
 router.get(
   '/health/db',
+  requireAuth(),
+  requireRole(...ADMIN_ROLES),
   ah(async (_req, res) => {
     const r = await one<any>('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()');
     res.json({ status: 'ok', tables: r?.n });
@@ -125,25 +129,28 @@ router.get(
 // ------------------------------------------------------------ upload file (KTP, lampiran, logo)
 const uploadDir = path.resolve(env.UPLOAD_DIR);
 fs.mkdirSync(uploadDir, { recursive: true });
+// File ditampung di memori dulu, jenisnya dikenali dari isi file (bukan nama / label browser),
+// lalu disimpan dengan nama acak + ekstensi sesuai isi. Mencegah file .html/.svg berbahaya ikut terunggah.
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: uploadDir,
-    filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${path.extname(file.originalname).toLowerCase().slice(0, 8)}`),
-  }),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const ok = /^(image\/(png|jpe?g|webp|gif)|application\/pdf)$/.test(file.mimetype);
-    if (ok) cb(null, true);
-    else cb(new HttpError(400, 'Hanya gambar (png/jpg/webp) atau PDF, maks 5MB'));
-  },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 5 },
 });
+const UPLOAD_ERR = 'Hanya foto (JPG/PNG/WEBP/GIF) atau PDF, maksimal 5 MB';
 router.post(
   '/upload',
   requireAuth(),
-  upload.single('file'),
+  (req, res, next) =>
+    upload.single('file')(req, res, (err: any) => {
+      if (err) return next(new HttpError(400, err?.code === 'LIMIT_FILE_SIZE' ? 'Ukuran file maksimal 5 MB' : UPLOAD_ERR));
+      next();
+    }),
   ah(async (req, res) => {
     if (!req.file) throw new HttpError(400, 'File tidak ditemukan');
-    res.json({ url: `/uploads/${req.file.filename}` });
+    const kind = detectFile(req.file.buffer);
+    if (!kind) throw new HttpError(400, UPLOAD_ERR);
+    const name = `${Date.now()}-${crypto.randomBytes(12).toString('hex')}.${kind.ext}`;
+    await fs.promises.writeFile(path.join(uploadDir, name), req.file.buffer, { flag: 'wx' });
+    res.json({ url: `/uploads/${name}` });
   }),
 );
 
@@ -222,7 +229,8 @@ users.post(
     const row = userFields(req.body, req.user!.role);
     if (!row.email || !row.display_name) throw new HttpError(400, 'Nama dan email wajib diisi');
     const pw = String(req.body.password || '');
-    if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
+    const pwErr = passwordProblem(pw, row.email);
+    if (pwErr) throw new HttpError(400, pwErr);
     row.password_hash = await hashPassword(pw);
     if (row.is_active === undefined) row.is_active = 1;
     row.approved_at = new Date();
@@ -249,13 +257,27 @@ users.put(
   }),
 );
 
+/** Akun Super Admin hanya boleh diubah / di-reset / dinonaktifkan oleh Super Admin. */
+async function guardTarget(req: any) {
+  const target = await one<any>('SELECT id, email, role FROM users WHERE id = ?', [req.params.id]);
+  if (!target) throw new HttpError(404, 'User tidak ditemukan');
+  if (target.role === 'SUPER_ADMIN' && req.user!.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Tidak dapat mengubah akun Super Admin');
+  return target;
+}
+
 users.post(
   '/:id/password',
   ah(async (req, res) => {
+    const target = await guardTarget(req);
     const pw = String(req.body.password || '');
-    if (pw.length < 6) throw new HttpError(400, 'Password minimal 6 karakter');
-    // Password hasil reset admin dianggap password awal: user ditawari menggantinya saat login berikutnya
-    await exec('UPDATE users SET password_hash = ?, password_changed_at = NULL WHERE id = ?', [await hashPassword(pw), req.params.id]);
+    const pwErr = passwordProblem(pw, target.email);
+    if (pwErr) throw new HttpError(400, pwErr);
+    // Password hasil reset admin = password sementara: user wajib menggantinya saat login berikutnya,
+    // dan semua sesi login lama user tersebut langsung berakhir.
+    await exec('UPDATE users SET password_hash = ?, password_changed_at = NULL, token_version = token_version + 1 WHERE id = ?', [
+      await hashPassword(pw),
+      target.id,
+    ]);
     res.json({ ok: true });
   }),
 );
@@ -264,6 +286,7 @@ users.post(
   '/:id/toggle',
   ah(async (req, res) => {
     if (Number(req.params.id) === req.user!.id) throw new HttpError(400, 'Tidak dapat menonaktifkan akun sendiri');
+    await guardTarget(req);
     await exec('UPDATE users SET is_active = 1 - is_active WHERE id = ?', [req.params.id]);
     await exec('UPDATE users SET approved_at = COALESCE(approved_at, NOW()) WHERE id = ? AND is_active = 1', [req.params.id]);
     res.json({ ok: true });
@@ -335,20 +358,29 @@ settings.post(
     res.json({ ok: true });
   }),
 );
+/** Token Fonnte hanya ditampilkan utuh ke Super Admin; role admin lain melihat versi tersamar. */
+const MASK = '••••';
+const maskToken = (t: string) => (t ? `${MASK}${t.slice(-4)}` : '');
+const isMasked = (t: string) => t.startsWith(MASK);
+
 settings.get(
   '/whatsapp',
-  ah(async (_req, res) => {
+  ah(async (req, res) => {
     const s = await getSetting('whatsapp', WA_DEFAULT);
     const stats = await q("SELECT status, COUNT(*) AS n FROM wa_queue GROUP BY status");
-    res.json({ ...s, envTokenSet: !!env.FONNTE_TOKEN, queue: stats });
+    const token = req.user!.role === 'SUPER_ADMIN' ? s.token : maskToken(s.token);
+    res.json({ ...s, token, envTokenSet: !!env.FONNTE_TOKEN, queue: stats });
   }),
 );
 settings.post(
   '/whatsapp',
   ah(async (req, res) => {
     const { token, isEnabled, superPhoneNumber, sendDelaySeconds } = req.body || {};
+    const raw = String(token || '').trim();
+    // Token tersamar dikirim balik apa adanya = token lama tidak diubah
+    const keep = isMasked(raw) ? (await getWASettings()).token : raw;
     await setSetting('whatsapp', {
-      token: String(token || '').trim(),
+      token: keep,
       isEnabled: !!isEnabled,
       superPhoneNumber: normalizePhone(superPhoneNumber),
       sendDelaySeconds: Math.max(1, Number(sendDelaySeconds) || 5),
@@ -359,7 +391,8 @@ settings.post(
 settings.post(
   '/whatsapp/check',
   ah(async (req, res) => {
-    const token = String(req.body?.token || (await getWASettings()).token || '').trim();
+    const sent = String(req.body?.token || '').trim();
+    const token = (sent && !isMasked(sent) ? sent : (await getWASettings()).token || '').trim();
     if (!token) throw new HttpError(400, 'Token Fonnte belum diisi');
     try {
       res.json(await fonnteCheck(token));
@@ -379,9 +412,16 @@ router.post(
   '/notify',
   requireAuth(),
   ah(async (req, res) => {
-    const to = String(req.body?.to || '');
+    const to = normalizePhone(String(req.body?.to || ''));
     const message = String(req.body?.message || '').trim();
     if (!message) throw new HttpError(400, 'Pesan kosong');
+    if (message.length > 2000) throw new HttpError(400, 'Pesan terlalu panjang (maks. 2000 karakter)');
+    // Hanya ke nomor user aplikasi yang aktif, agar nomor WA perusahaan tidak bisa dipakai mengirim pesan ke sembarang nomor
+    if (!to || !(await one('SELECT id FROM users WHERE phone_number = ? AND is_active = 1 LIMIT 1', [to])))
+      throw new HttpError(400, 'Nomor tujuan harus nomor WhatsApp user aplikasi yang aktif');
+    const key = String(req.user!.id);
+    notifyByUser.check(key, 'pesan WA dikirim');
+    notifyByUser.hit(key);
     const s = await getWASettings();
     if (!s.isEnabled) throw new HttpError(400, 'WhatsApp Gateway belum diaktifkan di Pengaturan');
     if (!(await enqueueWA(to, message, 'MANUAL'))) throw new HttpError(400, 'Nomor WA tidak valid');

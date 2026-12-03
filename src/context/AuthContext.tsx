@@ -27,29 +27,16 @@ interface AuthCtx {
   refresh: () => Promise<void>;
   setSession: (token: string) => Promise<void>;
   hasRole: (...roles: Role[]) => boolean;
-  /** true sesaat setelah login jika user masih memakai password awal → tawarkan ganti password (opsional) */
+  /** true bila user masih memakai password awal / hasil reset admin → wajib ganti sebelum memakai aplikasi */
   offerPwChange: boolean;
-  dismissPwOffer: () => void;
 }
-
-const PW_OFFER_KEY = 'bm_offer_pw_change';
-const readOffer = () => {
-  try { return sessionStorage.getItem(PW_OFFER_KEY) === '1'; } catch { return false; }
-};
-const writeOffer = (v: boolean) => {
-  try { v ? sessionStorage.setItem(PW_OFFER_KEY, '1') : sessionStorage.removeItem(PW_OFFER_KEY); } catch { /* abaikan */ }
-};
 
 const Ctx = createContext<AuthCtx>(null as any);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [offerPwChange, setOffer] = useState(readOffer);
-  const dismissPwOffer = useCallback(() => {
-    writeOffer(false);
-    setOffer(false);
-  }, []);
+  const offerPwChange = !!user && user.password_changed === false && !user.impersonated_by;
 
   const refresh = useCallback(async () => {
     if (!localStorage.getItem(TOKEN_KEY)) {
@@ -81,9 +68,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading,
     async login(email, password) {
       const r = await api.post('/auth/login', { email, password });
-      const offer = r.data.user?.password_changed === false;
-      writeOffer(offer);
-      setOffer(offer);
       await setSession(r.data.token);
     },
     async register(data) {
@@ -91,16 +75,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await setSession(r.data.token);
     },
     logout() {
-      localStorage.removeItem(TOKEN_KEY);
-      writeOffer(false);
-      setUser(null);
-      location.href = '/login';
+      // Hapus juga cookie akses file lampiran di server (abaikan bila gagal)
+      api.post('/auth/logout').catch(() => {}).finally(() => {
+        localStorage.removeItem(TOKEN_KEY);
+        setUser(null);
+        location.href = '/login';
+      });
     },
     refresh,
     setSession,
     hasRole: (...roles) => !!user && roles.includes(user.role),
     offerPwChange,
-    dismissPwOffer,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
