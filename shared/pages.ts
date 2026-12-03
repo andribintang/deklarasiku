@@ -35,7 +35,7 @@ export const APP_PAGES: AppPage[] = [
   { path: '/expenses/master-items', label: 'Master Item', group: 'Master Data' },
   { path: '/spareparts/master', label: 'Master Spare Part', group: 'Master Data' },
   { path: '/vendors', label: 'Vendor / Supplier', group: 'Master Data' },
-  { path: '/incentives/mediators', label: 'Mediator', group: 'Master Data' },
+  { path: '/incentives/mediators', label: 'Data Mediator', group: 'Master Data' },
   { path: '/expenses/categories', label: 'Kategori & No. Akun', group: 'Master Data' },
   { path: '/incentives/categories', label: 'Kategori Fee Mediator', group: 'Master Data' },
   { path: '/reasons/cancel', label: 'Alasan Cancel', group: 'Master Data' },

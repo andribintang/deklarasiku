@@ -1,7 +1,7 @@
 // Komponen khusus form Fee Mediator: pencarian mediator per cabang, unggah KTP/SIM (dikompres
 // maks 80 KB), registrasi mediator baru, dan modal konflik duplikasi invoice.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BadgeCheck, Eye, IdCard, Loader2, Lock, Plus, Search, UploadCloud, UserPlus } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, Eye, IdCard, Loader2, Lock, Plus, Search, UploadCloud, UserPlus, X, ZoomIn } from 'lucide-react';
 import { api, errMsg, uploadFile } from '../lib/api';
 import { cn, formatDate } from '../lib/utils';
 import { Button, Modal, StatusBadge, useToast } from './ui';
@@ -13,13 +13,45 @@ export const KTP_MAX_BYTES = 80 * 1024;
 
 export { compressImage };
 
-/** Pemilih foto KTP/SIM: kompres otomatis lalu unggah, mengembalikan URL. */
-function KtpPicker({ value, onChange }: { value: string; onChange: (url: string) => void }) {
+/** Batas ukuran file asli sebelum dikompres */
+const KTP_INPUT_MAX = 10 * 1024 * 1024;
+
+/** Pratinjau gambar layar penuh (klik di luar / Esc untuk menutup). */
+export function ImageZoom({ src, onClose, title = 'Foto KTP/SIM' }: { src: string | null; onClose: () => void; title?: string }) {
+  useEffect(() => {
+    if (!src) return;
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [src, onClose]);
+  if (!src) return null;
+  return (
+    <div className="anim-fade fixed inset-0 z-[70] flex flex-col bg-black/90 p-3 sm:p-6" onMouseDown={onClose} role="dialog" aria-modal="true">
+      <div className="flex items-center justify-between pb-3 text-white">
+        <span className="text-sm font-semibold">{title}</span>
+        <div className="flex items-center gap-1">
+          <a href={src} target="_blank" rel="noreferrer" onMouseDown={(e) => e.stopPropagation()} className="rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-white/10">Buka di tab baru</a>
+          <button onClick={onClose} className="rounded-full p-1.5 hover:bg-white/10" aria-label="Tutup"><X className="h-5 w-5" /></button>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <img src={src} alt={title} className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" onMouseDown={(e) => e.stopPropagation()} />
+      </div>
+    </div>
+  );
+}
+
+/** Pemilih foto KTP/SIM: kompres otomatis (maks 80 KB) lalu unggah, mengembalikan URL. Ada zoom & hapus. */
+export function KtpPicker({ value, onChange }: { value: string; onChange: (url: string) => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [size, setSize] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const pick = async (f?: File) => {
     if (!f) return;
+    if (!/^image\/(jpe?g|png|webp)$/i.test(f.type)) return toast.error('Format foto harus JPG, PNG, atau WebP');
+    if (f.size > KTP_INPUT_MAX) return toast.error('Ukuran foto maksimal 10 MB');
     setBusy(true);
     try {
       const small = await compressImage(f, KTP_MAX_BYTES);
@@ -29,18 +61,34 @@ function KtpPicker({ value, onChange }: { value: string; onChange: (url: string)
       toast.error(errMsg(e));
     } finally {
       setBusy(false);
+      if (inputRef.current) inputRef.current.value = '';
     }
   };
   return (
-    <label className={cn('flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed p-3 transition', value ? 'border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-900/10' : 'border-slate-300 bg-slate-50 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800/40')}>
-      {value ? <img src={value} alt="KTP" className="h-16 w-24 rounded-lg object-cover" /> : <div className="flex h-16 w-24 items-center justify-center rounded-lg bg-white dark:bg-slate-900">{busy ? <Loader2 className="h-6 w-6 animate-spin text-brand-600" /> : <UploadCloud className="h-6 w-6 text-slate-400" />}</div>}
+    <div className={cn('flex items-center gap-3 rounded-xl border-2 border-dashed p-3 transition', value ? 'border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-900/10' : 'border-slate-300 bg-slate-50 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800/40')}>
+      {value ? (
+        <button type="button" onClick={() => setZoom(true)} className="group relative shrink-0" title="Perbesar">
+          <img src={value} alt="KTP" className="h-16 w-24 rounded-lg object-cover" />
+          <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/0 text-white opacity-0 transition group-hover:bg-black/40 group-hover:opacity-100"><ZoomIn className="h-5 w-5" /></span>
+        </button>
+      ) : (
+        <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg bg-white dark:bg-slate-900">{busy ? <Loader2 className="h-6 w-6 animate-spin text-brand-600" /> : <UploadCloud className="h-6 w-6 text-slate-400" />}</div>
+      )}
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">{busy ? 'Mengompres & mengunggah…' : value ? 'Foto KTP/SIM terunggah' : 'Pilih / ambil foto KTP/SIM'}</div>
-        <div className="text-xs text-slate-500">{size ? `Ukuran setelah kompres ${(size / 1024).toFixed(0)} KB` : 'Foto otomatis dikompres maksimal 80 KB'}</div>
+        <div className="text-xs text-slate-500">{size ? `Ukuran setelah kompres ${(size / 1024).toFixed(0)} KB` : 'JPG/PNG/WebP maks 10 MB, otomatis dikompres maks 80 KB'}</div>
       </div>
-      <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-900">{value ? 'Ganti' : 'Pilih'}</span>
-      <input type="file" accept="image/*" capture="environment" className="hidden" disabled={busy} onChange={(e) => pick(e.target.files?.[0])} />
-    </label>
+      <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
+        <label className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-center text-xs font-medium dark:border-slate-700 dark:bg-slate-900">
+          {value ? 'Ganti' : 'Pilih'}
+          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" disabled={busy} onChange={(e) => pick(e.target.files?.[0])} />
+        </label>
+        {value && (
+          <button type="button" onClick={() => { onChange(''); setSize(null); }} className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 dark:border-red-900 dark:bg-slate-900">Hapus</button>
+        )}
+      </div>
+      <ImageZoom src={zoom ? value : null} onClose={() => setZoom(false)} />
+    </div>
   );
 }
 
@@ -85,7 +133,192 @@ export function KtpUploadModal({ mediator, onClose, onSaved }: { mediator: Row |
   );
 }
 
-/** Modal registrasi instan mediator baru di cabang penugasan. */
+/**
+ * Form registrasi / edit mediator. Dipakai di halaman Data Mediator dan form Fee Mediator.
+ * `cabangOptions` (lebih dari satu) menampilkan pilihan Cabang Penanggung Jawab; jika tidak, cabang tetap `cabangId`.
+ * Sebelum menyimpan, No. HP dicek ke mediator lain; bila sudah dipakai, user diminta konfirmasi.
+ */
+export function MediatorFormModal({
+  open,
+  mediator,
+  initialName = '',
+  cabangId,
+  cabangName,
+  cabangOptions,
+  submitLabel,
+  onClose,
+  onSaved,
+}: {
+  open: boolean;
+  /** Data mediator yang diedit; kosong = registrasi baru */
+  mediator?: Row | null;
+  initialName?: string;
+  cabangId?: string | number | null;
+  cabangName?: string;
+  cabangOptions?: { value: number; label: string }[];
+  submitLabel?: string;
+  onClose: () => void;
+  onSaved: (m: Row) => void;
+}) {
+  const toast = useToast();
+  const editing = !!mediator?.id;
+  const blank = { nama: '', no_hp: '', alamat: '', cabang_id: '', rekening_bank: '', rekening_nomor: '', rekening_nama: '', ktp_url: '' };
+  const [f, setF] = useState<Row>(blank);
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dupes, setDupes] = useState<Row[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    if (mediator?.id) {
+      const m = mediator;
+      setF({ nama: m.nama || '', no_hp: m.no_hp || '', alamat: m.alamat || '', cabang_id: m.cabang_id ? String(m.cabang_id) : '', rekening_bank: m.rekening_bank || '', rekening_nomor: m.rekening_nomor || '', rekening_nama: m.rekening_nama || '', ktp_url: m.ktp_url || '' });
+    } else {
+      const only = cabangOptions?.length === 1 ? String(cabangOptions[0].value) : '';
+      setF({ ...blank, nama: initialName.toUpperCase(), rekening_nama: initialName.toUpperCase(), cabang_id: cabangId ? String(cabangId) : only });
+    }
+    setTried(false);
+    setDupes(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mediator?.id]);
+  const pickCabang = (cabangOptions?.length || 0) > 1;
+  const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const missing = {
+    nama: !f.nama.trim(),
+    no_hp: String(f.no_hp).replace(/\D/g, '').length < 9,
+    alamat: !String(f.alamat || '').trim(),
+    ktp_url: !editing && !f.ktp_url,
+    cabang_id: pickCabang && !f.cabang_id,
+  };
+  const bad = (k: keyof typeof missing) => tried && missing[k];
+  const persist = async () => {
+    setBusy(true);
+    try {
+      const body: Row = { ...f, nama: f.nama.trim().toUpperCase(), rekening_bank: String(f.rekening_bank || '').trim().toUpperCase(), rekening_nama: String(f.rekening_nama || '').trim().toUpperCase(), cabang_id: f.cabang_id ? Number(f.cabang_id) : null };
+      if (!pickCabang && !editing) body.cabang_id = cabangId ? Number(cabangId) : body.cabang_id;
+      if (!pickCabang && editing) delete body.cabang_id;
+      let id = mediator?.id;
+      if (editing) await api.put(`/master/mediators/${id}`, body);
+      else id = (await api.post('/master/mediators', body)).data.ids?.[0];
+      clearLookupCache();
+      toast.success(editing ? 'Data mediator tersimpan' : 'Mediator baru terdaftar');
+      setDupes(null);
+      onSaved({ ...mediator, ...body, id });
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    setTried(true);
+    if (Object.values(missing).some(Boolean))
+      return toast.error(`Lengkapi Nama, No. HP, Alamat${pickCabang ? ', Cabang' : ''}${editing ? '' : ', dan foto KTP/SIM'}`);
+    setBusy(true);
+    try {
+      const r = await api.get('/mediators/_check-phone', { params: { no_hp: f.no_hp, exclude: mediator?.id || 0 } });
+      if (r.data.length) {
+        setDupes(r.data);
+        return;
+      }
+    } catch {
+      /* cek gagal: lanjut simpan */
+    } finally {
+      setBusy(false);
+    }
+    await persist();
+  };
+  const input = (k: string, label: string, opts: { req?: boolean; upper?: boolean; ph?: string; tel?: boolean } = {}) => (
+    <div>
+      <label className="mb-1 block text-sm font-medium">
+        {label} {opts.req && <span className="text-red-500">*</span>}
+      </label>
+      <input
+        className={cn('input', bad(k as keyof typeof missing) && '!border-red-400 ring-2 ring-red-100')}
+        value={f[k] ?? ''}
+        inputMode={opts.tel ? 'tel' : undefined}
+        placeholder={opts.ph}
+        onChange={(e) => set(k, opts.upper ? e.target.value.toUpperCase() : e.target.value)}
+      />
+    </div>
+  );
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="md"
+      title={<span className="flex items-center gap-2"><UserPlus className="h-5 w-5 text-brand-700" /> {editing ? 'Edit Data Mediator' : 'Registrasi Mediator Baru'}</span>}
+      footer={
+        dupes ? (
+          <>
+            <Button variant="secondary" onClick={() => setDupes(null)}>Periksa lagi</Button>
+            <Button onClick={persist} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Tetap simpan</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={onClose}>Batal</Button>
+            <Button onClick={save} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} {submitLabel || 'Simpan'}</Button>
+          </>
+        )
+      }
+    >
+      {dupes ? (
+        <div className="space-y-3 text-sm">
+          <div className="flex gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>No. HP <b>{f.no_hp}</b> sudah dipakai mediator lain. Pastikan ini bukan orang yang sama agar mediator tidak terdaftar dua kali.</div>
+          </div>
+          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            {dupes.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{d.nama}</div>
+                  <div className="text-xs text-slate-500">{d.cabang_name || 'Semua cabang'}{Number(d.is_active ?? 1) ? '' : ' · Nonaktif'}</div>
+                </div>
+                <span className="font-mono text-xs text-slate-500">{d.no_hp}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <>
+          {!pickCabang && (
+            <p className="mb-4 text-sm text-slate-500">
+              Cabang penanggung jawab: <b className="text-slate-700 dark:text-slate-200">{(editing ? mediator?.cabang_name : cabangName) || cabangOptions?.[0]?.label || 'Semua cabang'}</b>
+            </p>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {input('nama', 'Nama Lengkap', { req: true, upper: true })}
+            {input('no_hp', 'No. HP / WhatsApp', { req: true, tel: true, ph: '08xxxxxxxxxx' })}
+            <div className="sm:col-span-2">{input('alamat', 'Alamat Domisili', { req: true })}</div>
+            {pickCabang && (
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-sm font-medium">Cabang Penanggung Jawab <span className="text-red-500">*</span></label>
+                <select className={cn('input', bad('cabang_id') && '!border-red-400 ring-2 ring-red-100')} value={f.cabang_id} onChange={(e) => set('cabang_id', e.target.value)}>
+                  <option value="">Pilih cabang…</option>
+                  {cabangOptions!.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="sm:col-span-2 -mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Rekening Bank (opsional)</div>
+            {input('rekening_bank', 'Nama Bank', { upper: true, ph: 'BCA / BRI / MANDIRI' })}
+            {input('rekening_nomor', 'No. Rekening')}
+            <div className="sm:col-span-2">{input('rekening_nama', 'Atas Nama Rekening', { upper: true })}</div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-sm font-medium">
+                Foto KTP/SIM {!editing && <span className="text-red-500">*</span>}
+              </label>
+              <div className={cn('rounded-xl', bad('ktp_url') && 'ring-2 ring-red-300')}>
+                <KtpPicker value={f.ktp_url} onChange={(u) => set('ktp_url', u)} />
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+/** Modal registrasi instan mediator baru di cabang penugasan (dari form Fee Mediator). */
 export function MediatorRegisterModal({
   open,
   initialName,
@@ -101,90 +334,7 @@ export function MediatorRegisterModal({
   onClose: () => void;
   onSaved: (m: Row) => void;
 }) {
-  const toast = useToast();
-  const blank = { nama: '', no_hp: '', alamat: '', rekening_bank: '', rekening_nomor: '', rekening_nama: '', ktp_url: '' };
-  const [f, setF] = useState<Row>(blank);
-  const [tried, setTried] = useState(false);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (open) {
-      setF({ ...blank, nama: initialName.toUpperCase(), rekening_nama: initialName.toUpperCase() });
-      setTried(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
-  const missing = {
-    nama: !f.nama.trim(),
-    no_hp: String(f.no_hp).replace(/\D/g, '').length < 9,
-    alamat: !f.alamat.trim(),
-    ktp_url: !f.ktp_url,
-  };
-  const bad = (k: keyof typeof missing) => tried && missing[k];
-  const save = async () => {
-    setTried(true);
-    if (Object.values(missing).some(Boolean)) return toast.error('Lengkapi Nama, No. HP, Alamat, dan foto KTP/SIM');
-    setBusy(true);
-    try {
-      const body = { ...f, nama: f.nama.trim().toUpperCase(), cabang_id: Number(cabangId) };
-      const r = await api.post('/master/mediators', body);
-      clearLookupCache();
-      toast.success('Mediator baru terdaftar');
-      onSaved({ ...body, id: r.data.ids?.[0] });
-    } catch (e) {
-      toast.error(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const input = (k: string, label: string, opts: { req?: boolean; upper?: boolean; ph?: string; tel?: boolean } = {}) => (
-    <div>
-      <label className="mb-1 block text-sm font-medium">
-        {label} {opts.req && <span className="text-red-500">*</span>}
-      </label>
-      <input
-        className={cn('input', bad(k as keyof typeof missing) && '!border-red-400 ring-2 ring-red-100')}
-        value={f[k]}
-        inputMode={opts.tel ? 'tel' : undefined}
-        placeholder={opts.ph}
-        onChange={(e) => set(k, opts.upper ? e.target.value.toUpperCase() : e.target.value)}
-      />
-    </div>
-  );
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      size="md"
-      title={<span className="flex items-center gap-2"><UserPlus className="h-5 w-5 text-brand-700" /> Registrasi Mediator Baru</span>}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>Batal</Button>
-          <Button onClick={save} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Simpan & Pilih Mediator</Button>
-        </>
-      }
-    >
-      <p className="mb-4 text-sm text-slate-500">
-        Mediator didaftarkan di cabang <b className="text-slate-700 dark:text-slate-200">{cabangName || '-'}</b> dan langsung terpilih di form.
-      </p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {input('nama', 'Nama Mediator', { req: true, upper: true })}
-        {input('no_hp', 'No. HP', { req: true, tel: true, ph: '08xxxxxxxxxx' })}
-        <div className="sm:col-span-2">{input('alamat', 'Alamat / Instansi', { req: true })}</div>
-        {input('rekening_bank', 'Nama Bank (opsional)', { upper: true, ph: 'BCA / BRI / MANDIRI' })}
-        {input('rekening_nomor', 'No. Rekening (opsional)')}
-        <div className="sm:col-span-2">{input('rekening_nama', 'Atas Nama Rekening (opsional)', { upper: true })}</div>
-        <div className="sm:col-span-2">
-          <label className="mb-1 block text-sm font-medium">
-            Foto KTP/SIM <span className="text-red-500">*</span>
-          </label>
-          <div className={cn('rounded-xl', bad('ktp_url') && 'ring-2 ring-red-300')}>
-            <KtpPicker value={f.ktp_url} onChange={(u) => set('ktp_url', u)} />
-          </div>
-        </div>
-      </div>
-    </Modal>
-  );
+  return <MediatorFormModal open={open} initialName={initialName} cabangId={cabangId} cabangName={cabangName} submitLabel="Simpan & Pilih Mediator" onClose={onClose} onSaved={onSaved} />;
 }
 
 /** Modal konflik duplikasi invoice (hasil cek ulang ke database). */

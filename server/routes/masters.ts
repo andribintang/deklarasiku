@@ -3,6 +3,7 @@ import { ah, branchScope, HttpError, normalizePhone, requireAuth } from '../auth
 import { exec, one, q } from '../db.js';
 import { isBranchRole, LOOKUPS, MODULES, type LookupKey } from '../../shared/config.js';
 import { MASTERS } from '../../shared/masters.js';
+import { assertMediatorDeletable, logMediatorChanges } from './mediators.js';
 
 export const router = Router();
 router.use(requireAuth());
@@ -142,6 +143,7 @@ router.put(
     const cols = Object.keys(row);
     if (cols.length)
       await exec(`UPDATE ${def.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), req.params.id]);
+    if (def.table === 'mediators') await logMediatorChanges(existing, row, req.user!, 'MASTER');
     res.json({ ok: true });
   }),
 );
@@ -150,6 +152,7 @@ router.delete(
   '/:key/:id',
   ah(async (req, res) => {
     const def = getMaster(req.params.key, req, 'delete');
+    if (def.table === 'mediators') await assertMediatorDeletable(Number(req.params.id), req.user!);
     await exec(`DELETE FROM ${def.table} WHERE id = ?`, [req.params.id]);
     res.json({ ok: true });
   }),

@@ -133,7 +133,7 @@ const MENU: { group: string; items: MenuItem[] }[] = [
       { to: '/expenses/master-items', label: 'Master Item', icon: Database },
       { to: '/spareparts/master', label: 'Master Spare Part', icon: Database },
       { to: '/vendors', label: 'Vendor / Supplier', icon: Database, roles: notAdhFin },
-      { to: '/incentives/mediators', label: 'Mediator', icon: Database },
+      { to: '/incentives/mediators', label: 'Data Mediator', icon: Database },
       { to: '/expenses/categories', label: 'Kategori & No. Akun', icon: Database, roles: [...MASTER_ROLES, 'SERVICE_MANAGER', 'OPERATIONAL_MANAGER', 'FINANCE_MANAGER'] },
       { to: '/incentives/categories', label: 'Kategori Fee Mediator', icon: Database, roles: [...MASTER_ROLES, 'SERVICE_MANAGER', 'OPERATIONAL_MANAGER', 'FINANCE_MANAGER'] },
       { to: '/reasons/cancel', label: 'Alasan Cancel', icon: Database, roles: notAdhFin },
