@@ -70,6 +70,8 @@ async function applyFill(fields: ModuleDef['headerFields'], row: Record<string, 
     const master = await one(`SELECT * FROM ${src.table} WHERE \`${src.value}\` = ? LIMIT 1`, [row[f.name]]);
     if (!master) continue;
     for (const [dst, col] of Object.entries(f.fill)) {
+      // fillEditable: nilai yang sudah diisi / diubah user dipertahankan
+      if (f.fillEditable && row[dst] !== null && row[dst] !== undefined && row[dst] !== '') continue;
       if (master[col] !== undefined && master[col] !== null && master[col] !== '') row[dst] = master[col];
     }
   }
@@ -101,6 +103,8 @@ function validate(m: ModuleDef, header: Record<string, any>, items: Record<strin
     if (f.required && !f.computed && (header[f.name] === null || header[f.name] === undefined))
       throw new HttpError(400, `${f.label} wajib diisi`);
   }
+  const hmsg = m.validateHeader?.(header);
+  if (hmsg) throw new HttpError(400, hmsg);
   if (m.itemFields) {
     if (!items.length) throw new HttpError(400, 'Minimal satu baris item wajib diisi');
     items.forEach((it, i) => {
@@ -229,7 +233,7 @@ const parallelApproverRoles = (m: ModuleDef, adhActive: boolean) => approverRole
 function submitPlan(m: ModuleDef, adhActive: boolean, user: AuthUser) {
   const steps = activeSteps(m, adhActive);
   const first = steps[0].status;
-  if (m.kabengAutoApprove && user.role === 'KABENG' && first === 'WAITING_KABENG')
+  if (m.autoSubmitApprove || (m.kabengAutoApprove && user.role === 'KABENG' && first === 'WAITING_KABENG'))
     return { first, status: afterKabengStatus(m, adhActive), autoKabeng: true };
   return { first, status: first, autoKabeng: false };
 }
@@ -245,7 +249,15 @@ async function afterSubmit(
 ) {
   await log(m, docId, user, action, from, plan.first, notes);
   if (plan.autoKabeng) {
-    await log(m, docId, user, 'APPROVE', plan.first, plan.status, 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel');
+    await log(
+      m,
+      docId,
+      user,
+      'APPROVE',
+      plan.first,
+      plan.status,
+      m.autoSubmitApprove ? 'Diajukan: langsung masuk approval paralel' : 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel',
+    );
     if (plan.status === 'FINISH') await exec(`UPDATE ${m.table} SET finished_at = NOW() WHERE id = ?`, [docId]);
   }
   const doc = await loadDoc(m, docId);
@@ -304,6 +316,8 @@ function notifyData(m: ModuleDef, doc: any, user: AuthUser, notes?: string) {
     cabang: doc.cabang_name,
     tanggal: doc[m.dateField],
     total: rupiah(doc[m.totalField]),
+    // Input Stok Spare Part: sumber "Lainnya" diganti isian Sumber Lainnya
+    ...(doc.sumber_barang ? { sumber_barang: doc.sumber_barang === 'Lainnya' && doc.sumber_lainnya ? doc.sumber_lainnya : doc.sumber_barang } : {}),
     status: STATUS_LABELS[doc.status] || doc.status,
     approver: `${user.display_name} (${user.role})`,
     notes: notes || doc.rejection_reason || doc.revision_notes || '',
@@ -670,6 +684,8 @@ async function kabengSigned(m: ModuleDef, doc: any) {
   const first = activeSteps(m, !!doc.adh_approval_active)[0]?.status;
   if (doc.status === 'DRAFT' || doc.status === first) return false;
   if (doc.status !== 'REJECTED') return true;
+  // Tanpa approval Kabeng: pengajuan yang ditolak selalu boleh diubah & dikirim ulang oleh pengaju
+  if (m.autoSubmitApprove) return false;
   const logs = await q<any>('SELECT action, status_from FROM approval_logs WHERE module = ? AND doc_id = ? ORDER BY id', [m.key, doc.id]);
   let lastSubmit = -1;
   logs.forEach((l, i) => {
@@ -732,7 +748,12 @@ router.put(
     const mode = await editMode(m, doc, user);
     if (!mode) {
       if (doc.status === 'DRAFT') throw new HttpError(403, 'Bukan dokumen Anda');
-      throw new HttpError(400, 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak dapat diubah lagi');
+      throw new HttpError(
+        400,
+        m.autoSubmitApprove
+          ? 'Pengajuan sedang diproses approver dan tidak dapat diubah lagi'
+          : 'Pengajuan sudah ditandatangani Kepala Bengkel dan tidak dapat diubah lagi',
+      );
     }
     const note = String(req.body?.edit_notes || '').trim();
     if (mode === 'superadmin' && !note) throw new HttpError(400, 'Alasan perubahan wajib diisi', { code: 'EDIT_NOTES' });

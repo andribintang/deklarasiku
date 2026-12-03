@@ -25,6 +25,7 @@ import {
   Hourglass,
   Inbox,
   Package,
+  PackagePlus,
   Plus,
   RefreshCw,
   Timer,
@@ -49,6 +50,7 @@ const COLORS_LIGHT: Record<ModuleKey, string> = {
   mediator: '#059669',
   service_activity: '#7c3aed',
   cancel_invoice: '#0891b2',
+  sparepart_stock: '#475569',
 };
 const COLORS_DARK: Record<ModuleKey, string> = {
   workshop: '#e11d48',
@@ -57,6 +59,7 @@ const COLORS_DARK: Record<ModuleKey, string> = {
   mediator: '#059669',
   service_activity: '#8b5cf6',
   cancel_invoice: '#0891b2',
+  sparepart_stock: '#94a3b8',
 };
 const ICONS: Record<ModuleKey, LucideIcon> = {
   workshop: Wrench,
@@ -65,6 +68,7 @@ const ICONS: Record<ModuleKey, LucideIcon> = {
   mediator: HandCoins,
   service_activity: CalendarCheck,
   cancel_invoice: FileX,
+  sparepart_stock: PackagePlus,
 };
 
 const PERIODS: [string, string][] = [

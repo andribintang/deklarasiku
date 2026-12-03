@@ -101,6 +101,14 @@ export const FALLBACK_TEMPLATES: Tpl[] = [
   },
   fin('Kegiatan Servis', 'SERVICE_ACTIVITY_FINISH', 'Kegiatan Servis'),
   {
+    trigger: 'SPAREPART_STOCK_SUBMIT',
+    name: 'Input Stok Spare Part - Pengajuan Baru',
+    category: 'Input Stok Spare Part',
+    allowedRoles: ['KOORDINATOR_HO', 'SERVICE_MANAGER', 'FINANCE_MANAGER'],
+    content: `*PENGAJUAN INPUT STOK SPARE PART*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nSumber Barang: {sumber_barang}\nDiajukan oleh: {nama_admin}\nTanggal: {tanggal}\nTotal Qty: {total_qty}\nTotal: {total}\n\nMenunggu persetujuan Anda (approval paralel, bisa langsung diproses tanpa menunggu approver lain).${FOOT}`,
+  },
+  fin('Input Stok Spare Part', 'SPAREPART_STOCK_FINISH', 'Input Stok Spare Part'),
+  {
     trigger: 'REQUEST_REVISION',
     name: 'Umum - Permintaan Revisi',
     category: 'Umum',

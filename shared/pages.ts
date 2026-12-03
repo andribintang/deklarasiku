@@ -18,6 +18,8 @@ export const APP_PAGES: AppPage[] = [
   { path: '/third-party-expenses/new', label: 'Jasa Pihak Ke-3: Form Baru', group: 'Pengajuan' },
   { path: '/sparepart-purchases', label: 'Pembelian Spare Part', group: 'Pengajuan' },
   { path: '/sparepart-purchases/new', label: 'Pembelian Spare Part: Form Baru', group: 'Pengajuan' },
+  { path: '/sparepart-stock', label: 'Input Stok Spare Part', group: 'Pengajuan' },
+  { path: '/sparepart-stock/new', label: 'Input Stok Spare Part: Form Baru', group: 'Pengajuan' },
   { path: '/external-incentives', label: 'Fee Mediator', group: 'Pengajuan' },
   { path: '/external-incentives/new', label: 'Fee Mediator: Form Baru', group: 'Pengajuan' },
   { path: '/service-activities', label: 'Kegiatan Servis', group: 'Pengajuan' },

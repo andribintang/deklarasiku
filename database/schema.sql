@@ -522,3 +522,51 @@ CREATE TABLE IF NOT EXISTS cancel_invoices (
   INDEX idx_cancel_invoices_cabang (cabang_id),
   INDEX idx_cancel_invoices_date (`tanggal_invoice`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sparepart_stock_inputs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  cabang_id INT NOT NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'DRAFT',
+  submitted_by INT NOT NULL,
+  nama_admin VARCHAR(150) NULL,
+  no_wa_admin VARCHAR(30) NULL,
+  `no_pengajuan` VARCHAR(255) NULL,
+  `tanggal` DATE NULL,
+  `sumber_barang` VARCHAR(60) NULL,
+  `sumber_lainnya` VARCHAR(255) NULL,
+  `total_qty` DECIMAL(12,2) NULL,
+  `grand_total_beli` DECIMAL(15,2) NULL,
+  `grand_total` DECIMAL(15,2) NULL,
+  `lampiran_url` VARCHAR(500) NULL,
+  parallel_approvals JSON NULL,
+  rejection_reason TEXT NULL,
+  revision_notes TEXT NULL,
+  print_status VARCHAR(20) NOT NULL DEFAULT 'NOT_PRINTED',
+  printed_by VARCHAR(150) NULL,
+  printed_at DATETIME NULL,
+  submitted_at DATETIME NULL,
+  finished_at DATETIME NULL,
+  last_action_at DATETIME NULL,
+  deleted_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_sparepart_stock_inputs_status (status),
+  INDEX idx_sparepart_stock_inputs_cabang (cabang_id),
+  INDEX idx_sparepart_stock_inputs_date (`tanggal`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sparepart_stock_input_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  parent_id INT NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  no_urut INT NULL,
+  is_approved TINYINT(1) NOT NULL DEFAULT 1,
+  `part_number` VARCHAR(255) NULL,
+  `description` VARCHAR(255) NULL,
+  `qty` DECIMAL(12,2) NULL,
+  `harga_beli` DECIMAL(15,2) NULL,
+  `harga_jual` DECIMAL(15,2) NULL,
+  `subtotal` DECIMAL(15,2) NULL,
+  INDEX idx_sparepart_stock_input_items_parent (parent_id),
+  CONSTRAINT fk_sparepart_stock_input_items_parent FOREIGN KEY (parent_id) REFERENCES sparepart_stock_inputs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
