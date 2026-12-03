@@ -10,6 +10,7 @@ import { useCabangList } from '../components/DocForm';
 import { clearLookupCache, displayValue, FieldInput } from '../components/FieldInput';
 import { Button, Modal, PageHeader, useToast } from '../components/ui';
 import DataTable, { type Column } from '../components/DataTable';
+import { AttachmentLink } from '../components/Lightbox';
 
 export default function MasterPage({ masterKey }: { masterKey: string }) {
   const def = MASTERS[masterKey];
@@ -40,7 +41,7 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
   const show = (f: any, r: any) => {
     if (f.name === 'cabang_id') return r.cabang_name || 'Semua';
     if (f.boolean) return Number(r[f.name]) ? 'Ya' : 'Tidak';
-    if (f.type === 'file') return r[f.name] ? <a href={r[f.name]} target="_blank" rel="noreferrer" className="text-brand-700 underline">Lihat</a> : '-';
+    if (f.type === 'file') return r[f.name] ? <AttachmentLink href={r[f.name]} title={`${f.label} • ${r.nama || r.name || ''}`} className="text-brand-700 underline">Lihat</AttachmentLink> : '-';
     return displayValue(f, r[f.name]);
   };
 

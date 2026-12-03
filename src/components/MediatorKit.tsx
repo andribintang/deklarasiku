@@ -7,6 +7,7 @@ import { cn, formatDate } from '../lib/utils';
 import { Button, Modal, StatusBadge, useToast } from './ui';
 import { clearLookupCache } from './FieldInput';
 import { compressImage } from '../lib/image';
+import { AttachmentLink } from './Lightbox';
 
 export type Row = Record<string, any>;
 export const KTP_MAX_BYTES = 80 * 1024;
@@ -418,9 +419,9 @@ export function MediatorGate({
                 {selected.rekening_bank ? ` • ${selected.rekening_bank} ${selected.rekening_nomor || ''}` : ''}
               </div>
             </div>
-            <a href={selected.ktp_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900">
+            <AttachmentLink href={selected.ktp_url} title={`KTP/SIM ${selected.nama}`} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900">
               <Eye className="h-3.5 w-3.5" /> Lihat KTP
-            </a>
+            </AttachmentLink>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200">

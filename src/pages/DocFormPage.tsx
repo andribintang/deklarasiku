@@ -36,6 +36,7 @@ import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
 import { VendorRegisterModal } from '../components/VendorRegisterModal';
 import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
+import { AttachmentLink } from '../components/Lightbox';
 
 type Row = Record<string, any>;
 const NUMERIC = ['money', 'number', 'percent'];
@@ -1585,9 +1586,9 @@ function PhotoDrop({ value, onChange, maxFiles, maxKB, invalid }: { value: any; 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {urls.map((u, i) => (
           <div key={u} className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-            <a href={u} target="_blank" rel="noreferrer" title="Lihat foto">
+            <AttachmentLink href={u} group={urls} title="Foto Lampiran" className="block h-full w-full cursor-zoom-in">
               <img src={u} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
-            </a>
+            </AttachmentLink>
             <span className="absolute left-1.5 top-1.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-white">Foto {i + 1}</span>
             <button
               type="button"
@@ -1666,10 +1667,16 @@ function FileDrop({ value, onChange, compact }: { value: any; onChange: (v: any)
     const isImg = /\.(png|jpe?g|gif|webp)$/i.test(String(value));
     return (
       <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-        {isImg ? <img src={value} alt="" className="h-12 w-12 rounded-lg object-cover" /> : <FileText className="h-10 w-10 text-slate-400" />}
-        <a href={value} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-sm font-medium text-brand-700 hover:underline">
+        {isImg ? (
+          <AttachmentLink href={value} className="shrink-0 cursor-zoom-in">
+            <img src={value} alt="" className="h-12 w-12 rounded-lg object-cover" />
+          </AttachmentLink>
+        ) : (
+          <FileText className="h-10 w-10 text-slate-400" />
+        )}
+        <AttachmentLink href={value} className="min-w-0 flex-1 truncate text-sm font-medium text-brand-700 hover:underline">
           {String(value).split('/').pop()}
-        </a>
+        </AttachmentLink>
         <button type="button" onClick={() => inputRef.current?.click()} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
           Ganti
         </button>
