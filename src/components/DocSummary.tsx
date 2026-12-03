@@ -435,7 +435,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
     const jual = n(d.grand_total_jual);
     const margin = jual - beli;
     const mPct = pct(margin, jual);
-    const vendors = new Set(items.map((it) => it.nama_vendor).filter(Boolean)).size;
+    const vendors = new Set(items.map((it) => it.nama_vendor || it.supplier).filter(Boolean)).size;
     const qty = items.reduce((s, it) => s + n(it.qty), 0);
     return (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -455,7 +455,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
           sub={
             <>
               <ItemsInfo items={items} />
-              {mod.key === 'sparepart' ? ` • ${formatNumber(qty)} pcs` : vendors ? ` • ${vendors} vendor` : ''}
+              {mod.key === 'sparepart' ? ` • ${formatNumber(qty)} pcs${vendors > 1 ? ` • ${vendors} vendor` : ''}` : vendors ? ` • ${vendors} vendor` : ''}
             </>
           }
         />
@@ -535,7 +535,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
 const SHOWN_ELSEWHERE: Record<string, string[]> = {
   workshop: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total'],
   third_party: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total_beli', 'grand_total_jual'],
-  sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier'],
+  sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
   mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
   service_activity: [
     'nomor_deklarasi',

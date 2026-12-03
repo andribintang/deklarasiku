@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Copy, FileText, ImageDown, Printer, Receipt, X } from 'lucide-react';
 import { toBlob } from 'html-to-image';
 import { api } from '../lib/api';
 import { cn, formatCurrency, formatDate, statusLabel, terbilang } from '../lib/utils';
-import { MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
+import { groupItems, MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { displayValue, useLookup } from '../components/FieldInput';
 import { Button, Spinner, useToast } from '../components/ui';
 
@@ -65,16 +65,19 @@ export default function PrintDoc() {
     if (!mod || !data) return null;
     const { doc, items, logs, submitter, steps } = data;
     const shownNames = new Set(mod.headerFields.map((f) => f.name));
+    // Item berkelompok (Spare Part per vendor): vendor & Nomor APR dicetak di judul tiap grup, bukan di kepala dokumen
+    const groupFields = new Set(mod.itemGroup?.fields || []);
     const headers = mod.headerFields.filter((f) => {
       if (f.name === mod.numberField || f.type === 'file') return false;
+      if (groupFields.has(f.name)) return false;
       if (isEmpty(doc[f.name])) return false;
       // Lookup yang namanya sudah tampil lewat field hasil "fill" (mis. mediator_id -> nama_mediator) tidak perlu dicetak dua kali
       if (f.type === 'lookup' && f.fill && Object.entries(f.fill).some(([to, from]) => ['nama', 'name'].includes(from) && shownNames.has(to) && !isEmpty(doc[to]))) return false;
       return true;
     });
     const allItemFields = mod.itemFields || [];
-    const groups = PRINT_ITEM_COLS[mod.key] || allItemFields.filter((f) => f.name !== 'kategori_id').map((f) => [f.name]);
-    const itemCols: PrintCol[] = groups
+    const colGroups = PRINT_ITEM_COLS[mod.key] || allItemFields.filter((f) => f.name !== 'kategori_id' && !groupFields.has(f.name)).map((f) => [f.name]);
+    const itemCols: PrintCol[] = colGroups
       .map((g) => g.map((n) => allItemFields.find((f) => f.name === n)).filter(Boolean) as Field[])
       .filter((fs) => fs.length)
       .map((fs) => ({
@@ -86,6 +89,7 @@ export default function PrintDoc() {
         sum: fs.length === 1 && fs[0].type === 'money' && !!fs[0].computed,
       }));
     const okItems = (items || []).filter((it: any) => it.is_approved);
+    const itemGroups = groupItems(mod, okItems);
     const signers = [
       // Fee Mediator tidak mencetak kolom pemohon (TTD: Kabeng & ADH, lalu SM, Ops, Finance)
       ...(mod.key === 'mediator' ? [] : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
@@ -108,9 +112,9 @@ export default function PrintDoc() {
     // Perkiraan tinggi (mm) di A5 untuk memilih kertas otomatis
     const wide = (f: Field) => f.span === 2 || f.type === 'textarea';
     const headerRows = Math.ceil((headers.filter((f) => !wide(f)).length + 2) / 2) + headers.filter(wide).reduce((s, f) => s + Math.max(1, String(data.doc[f.name]).split('\n').length), 0);
-    const estA5 = 28 + headerRows * 4.2 + (itemCols.length ? (okItems.length + 2) * 5 : 0) + Math.ceil(signers.length / 3) * 27 + 10;
+    const estA5 = 28 + headerRows * 4.2 + (itemCols.length ? (okItems.length + 2 + (mod.itemGroup ? itemGroups.length * 2 : 0)) * 5 : 0) + Math.ceil(signers.length / 3) * 27 + 10;
     const auto: PaperKey = kind === 'kwitansi' ? 'A5L' : itemCols.length <= 6 && estA5 <= PAPERS.A5.h - 2 * PAPERS.A5.pad ? 'A5' : 'A4';
-    return { headers, itemCols, okItems, signers, auto, wide };
+    return { headers, itemCols, okItems, itemGroups, signers, auto, wide };
   }, [mod, data, kind]);
 
   if (!mod) return <div className="p-6">Modul tidak dikenal</div>;
@@ -244,7 +248,8 @@ function Kop({ company, title, number, sub }: { company: any; title: string; num
 
 function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[ModuleKey]; data: any; company: any; paper: PaperKey; layout: any }) {
   const { doc } = data;
-  const { headers, itemCols, okItems, signers, wide } = layout;
+  const { headers, itemCols, okItems, itemGroups, signers, wide } = layout;
+  const grp = mod.itemGroup;
   // Fee Mediator: 2 baris (Pemohon, Kabeng, ADH / Service Manager, Manajer Operasional, Manajer Finance)
   const cols = paper === 'A5' || mod.key === 'mediator' ? Math.min(signers.length, 3) : Math.min(signers.length, 6);
   const sigH = paper === 'A4' ? 'h-14' : 'h-10';
@@ -272,6 +277,17 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
       {itemCols.length > 0 && (() => {
         const firstSum = itemCols.findIndex((c: PrintCol) => c.sum);
         const cell = 'border border-black px-1 py-0.5';
+        /** Baris jumlah: kolom subtotal (money hasil hitung) dijumlahkan */
+        const sumRow = (label: string, rows: any[], bold: boolean) => (
+          <tr className={bold ? '' : 'italic'}>
+            <td colSpan={firstSum + 1} className={cn(cell, 'text-right', bold && 'font-bold')}>{label}</td>
+            {itemCols.slice(firstSum).map((c: PrintCol) => (
+              <td key={c.key} className={cn(cell, 'whitespace-nowrap text-right', bold && 'font-bold')}>
+                {c.sum ? formatCurrency(rows.reduce((t: number, it: any) => t + (Number(it[c.fields[0].name]) || 0), 0)) : ''}
+              </td>
+            ))}
+          </tr>
+        );
         return (
           <table className="mb-3 w-full border-collapse">
             <thead>
@@ -281,25 +297,31 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
               </tr>
             </thead>
             <tbody>
-              {okItems.map((it: any, i: number) => (
-                <tr key={it.id}>
-                  <td className={cn(cell, 'text-center')}>{i + 1}</td>
-                  {itemCols.map((c: PrintCol) => (
-                    <td key={c.key} className={cn(cell, 'break-words', c.num && 'whitespace-nowrap text-right', c.fields.every((f) => f.type === 'date' || NOWRAP.has(f.name)) && 'whitespace-nowrap')}>
-                      {c.fields.map((f, j) => (j === 0 ? <V key={f.name} f={f} v={it[f.name]} /> : !isEmpty(it[f.name]) && <div key={f.name} className="text-[0.85em] text-slate-600"><V f={f} v={it[f.name]} /></div>))}
-                    </td>
+              {itemGroups.map((g: { key: string; first: any; rows: { it: any }[] }, gi: number) => (
+                <Fragment key={g.key}>
+                  {grp && (
+                    <tr className="bg-slate-50">
+                      <td colSpan={itemCols.length + 1} className={cn(cell, 'font-bold')}>
+                        {grp.noun} {gi + 1}: {grp.title(g.first)}
+                        <span className="ml-3 font-mono">{String(g.first.nomor_apr ?? '').trim() ? `No. APR: ${g.first.nomor_apr}` : 'No. APR: -'}</span>
+                      </td>
+                    </tr>
+                  )}
+                  {g.rows.map(({ it }, i: number) => (
+                    <tr key={it.id}>
+                      <td className={cn(cell, 'text-center')}>{i + 1}</td>
+                      {itemCols.map((c: PrintCol) => (
+                        <td key={c.key} className={cn(cell, 'break-words', c.num && 'whitespace-nowrap text-right', c.fields.every((f) => f.type === 'date' || NOWRAP.has(f.name)) && 'whitespace-nowrap')}>
+                          {c.fields.map((f, j) => (j === 0 ? <V key={f.name} f={f} v={it[f.name]} /> : !isEmpty(it[f.name]) && <div key={f.name} className="text-[0.85em] text-slate-600"><V f={f} v={it[f.name]} /></div>))}
+                        </td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
+                  {grp && itemGroups.length > 1 && firstSum >= 0 && sumRow(`Subtotal ${grp.title(g.first)}`, g.rows.map((r) => r.it), false)}
+                </Fragment>
               ))}
               {firstSum >= 0 ? (
-                <tr>
-                  <td colSpan={firstSum + 1} className={cn(cell, 'text-right font-bold')}>TOTAL</td>
-                  {itemCols.slice(firstSum).map((c: PrintCol) => (
-                    <td key={c.key} className={cn(cell, 'whitespace-nowrap text-right font-bold')}>
-                      {c.sum ? formatCurrency(okItems.reduce((t: number, it: any) => t + (Number(it[c.fields[0].name]) || 0), 0)) : ''}
-                    </td>
-                  ))}
-                </tr>
+                sumRow('TOTAL', okItems, true)
               ) : (
                 <tr>
                   <td colSpan={itemCols.length} className={cn(cell, 'text-right font-bold')}>TOTAL</td>

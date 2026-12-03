@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Check, CheckCircle2, Clock, Copy, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency } from '../lib/utils';
-import { PARALLEL_STATUS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { groupItems, PARALLEL_STATUS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { FORM_LAYOUTS } from '../lib/formLayout';
 import { displayValue, useLookup } from './FieldInput';
 import { Button, confetti, Modal, Spinner, useToast } from './ui';
 import { refreshBadges } from './Shell';
@@ -190,6 +191,12 @@ export default function DocDetail({
       else delete next[id];
       return next;
     });
+  // Item berkelompok (Spare Part per vendor): kolom grup tampil di baris judul grup, bukan per baris
+  const grp = mod.itemGroup;
+  const tableFields = (mod.itemFields || []).filter((f) => !grp?.fields.includes(f.name));
+  const itemGroups = groupItems(mod, items);
+  const totalKey = FORM_LAYOUTS[mod.key]?.itemTotalField;
+  const isKept = (it: any) => (verifying ? itemDec[it.id] !== 'del' : !!Number(it.is_approved ?? 1));
   const allChecked = verifying && items.length > 0 && keptItems.length > 0 && keptItems.every((it) => itemDec[it.id] === 'ok');
 
   const actionBar = data ? (
@@ -320,12 +327,33 @@ export default function DocDetail({
                           '#'
                         )}
                       </th>
-                      {mod.itemFields.map((f) => <th key={f.name}>{f.label}</th>)}
+                      {tableFields.map((f) => <th key={f.name}>{f.label}</th>)}
                       {verifying && <th className="text-center">Aksi</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((it: any, idx: number) => {
+                    {itemGroups.map((g, gi) => (
+                      <Fragment key={g.key}>
+                        {grp && (
+                          <tr className="bg-brand-50/70 dark:bg-brand-900/20">
+                            <td colSpan={tableFields.length + 1 + (verifying ? 1 : 0)} className="!py-2">
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                <span className="flex h-6 min-w-6 items-center justify-center rounded-md bg-brand-700 px-1.5 text-[11px] font-bold text-white">{gi + 1}</span>
+                                <span className="font-semibold">{grp.title(g.first)}</span>
+                                <span className="rounded-full bg-white px-2 py-0.5 font-mono text-xs font-semibold text-brand-800 ring-1 ring-brand-200 dark:bg-slate-900 dark:text-brand-200 dark:ring-brand-800">{grp.sub(g.first)}</span>
+                                {totalKey && (
+                                  <span className="text-xs text-slate-500">
+                                    Subtotal{' '}
+                                    <b className="tabular-nums text-slate-800 dark:text-slate-100">
+                                      {formatCurrency(g.rows.filter((r) => isKept(r.it)).reduce((t, r) => t + (Number(r.it[totalKey]) || 0), 0))}
+                                    </b>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                    {g.rows.map(({ it }, idx: number) => {
                       const dec = itemDec[it.id];
                       const struck = verifying ? dec === 'del' : !it.is_approved;
                       return (
@@ -344,7 +372,7 @@ export default function DocDetail({
                               idx + 1
                             )}
                           </td>
-                          {mod.itemFields!.map((f) => (
+                          {tableFields.map((f) => (
                             <td key={f.name} className={cn(['money', 'number', 'percent'].includes(f.type) && 'whitespace-nowrap text-right', struck && 'line-through opacity-50')}>
                               <LookupCell f={f} v={it[f.name]} />
                             </td>
@@ -365,6 +393,8 @@ export default function DocDetail({
                         </tr>
                       );
                     })}
+                      </Fragment>
+                    ))}
                   </tbody>
                 </table>
               </div>

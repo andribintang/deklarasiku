@@ -105,16 +105,20 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
     when: 'Untuk pembelian spare part ke supplier luar (APR) ketika part tidak tersedia di stok.',
     sections: [
       {
-        title: 'APR & Supplier',
-        rows: [
-          ['Cabang dan Tanggal', 'Cabang dan tanggal pengajuan.', true],
-          ['Nomor APR', 'Nomor dokumen APR bila sudah ada.'],
-          ['Supplier', <>Pilih supplier. Jika belum terdaftar, klik <b>Tambah Vendor baru</b> di daftar pilihan.</>, true],
-        ],
+        title: 'Informasi Pengajuan',
+        rows: [['Cabang dan Tanggal', 'Cabang dan tanggal pengajuan.', true]],
       },
       {
-        title: 'Daftar Spare Part',
+        title: 'Vendor & Daftar Spare Part',
         rows: [
+          [
+            'Vendor / Supplier',
+            <>
+              Satu pengajuan boleh berisi beberapa vendor. Setiap vendor punya kotak sendiri; klik <b>Tambah Vendor / Supplier</b> untuk menambah vendor. Jika vendor belum terdaftar, klik <b>Tambah Vendor baru</b> di daftar pilihan. Vendor yang sama tidak boleh dipilih dua kali.
+            </>,
+            true,
+          ],
+          ['Nomor APR', 'Diisi per vendor (bila sudah ada). Setiap vendor harus punya Nomor APR yang berbeda.'],
           ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Deskripsi dan HET terisi otomatis. Part baru boleh diketik manual.', true],
           ['Deskripsi dan HET', 'Nama part dan harga eceran tertinggi.', true],
           ['Diskon % / Cost', 'Cost = HET − Diskon %. Anda boleh mengetik Cost langsung, Diskon % akan menyesuaikan.'],
@@ -124,7 +128,10 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       },
     ],
     attachment: 'Lampiran opsional: dokumen APR atau penawaran supplier (foto otomatis dikompres di bawah 150 KB, atau PDF maksimal 5 MB).',
-    rules: ['Nilai pengajuan adalah Total Cost. Total Jual dan Margin tampil sebagai informasi.'],
+    rules: [
+      'Nilai pengajuan adalah Total Cost (gabungan semua vendor). Total Jual dan Margin tampil sebagai informasi.',
+      'Setiap kotak vendor menampilkan subtotal sendiri; di detail dan cetakan item dikelompokkan per vendor beserta Nomor APR-nya.',
+    ],
     print: 'Tombol Cetak di detail dokumen membuka formulir resmi dengan tanda tangan digital.',
   },
   mediator: {

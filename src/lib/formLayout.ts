@@ -81,8 +81,13 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   },
   sparepart: {
     sections: [
-      { key: 'info', title: 'APR & Supplier', desc: 'Data APR dan supplier pembelian', fields: ['__cabang', 'tanggal', 'nomor_apr', 'supplier_id'] },
-      { key: 'items', title: 'Daftar Spare Part', desc: 'Ketik part number, deskripsi & HET terisi otomatis', items: true },
+      { key: 'info', title: 'Informasi Pengajuan', desc: 'Cabang dan tanggal pengajuan', fields: ['__cabang', 'tanggal'] },
+      {
+        key: 'items',
+        title: 'Vendor & Daftar Spare Part',
+        desc: 'Satu kotak per vendor dengan Nomor APR sendiri',
+        items: true,
+      },
       { key: 'att', title: 'Lampiran', desc: 'Dokumen APR / penawaran supplier', fields: ['lampiran_url'] },
     ],
     itemMode: 'cards',

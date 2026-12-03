@@ -108,6 +108,8 @@ function validate(m: ModuleDef, header: Record<string, any>, items: Record<strin
           throw new HttpError(400, `Baris ${i + 1}: ${f.label} wajib diisi`);
       }
     });
+    const msg = m.validateItems?.(items);
+    if (msg) throw new HttpError(400, msg);
   }
 }
 

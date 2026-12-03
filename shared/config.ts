@@ -168,6 +168,48 @@ export interface ModuleDef {
   deniedRoles?: Role[];
   /** Hitung ulang field otomatis */
   compute?: (header: Record<string, any>, items: Record<string, any>[]) => void;
+  /**
+   * Item dikelompokkan (mis. Spare Part: satu grup per vendor/supplier dengan Nomor APR sendiri).
+   * `fields` = field item milik grup (diisi sekali di kepala grup, disalin ke semua item grup).
+   */
+  itemGroup?: ItemGroupDef;
+  /** Validasi tambahan atas item (pesan error, atau null bila valid) */
+  validateItems?: (items: Record<string, any>[]) => string | null;
+}
+
+export interface ItemGroupDef {
+  /** Field item yang menjadi milik grup */
+  fields: string[];
+  /** Kunci pengelompokan item yang sudah tersimpan */
+  key: (it: Record<string, any>) => string;
+  /** Judul grup (mis. nama vendor) */
+  title: (it: Record<string, any>) => string;
+  /** Keterangan grup (mis. Nomor APR) */
+  sub: (it: Record<string, any>) => string;
+  /** Label tombol tambah grup */
+  addLabel: string;
+  /** Sebutan satu grup (mis. "Vendor") */
+  noun: string;
+}
+
+/**
+ * Kelompokkan item menurut `itemGroup.key`, urut sesuai kemunculan pertama.
+ * `idx` = posisi item di array asal. Tanpa itemGroup: satu grup berisi semua item.
+ */
+export function groupItems<T extends Record<string, any>>(mod: Pick<ModuleDef, 'itemGroup'>, items: T[]): { key: string; first: T; rows: { it: T; idx: number }[] }[] {
+  const out: { key: string; first: T; rows: { it: T; idx: number }[] }[] = [];
+  const byKey = new Map<string, (typeof out)[number]>();
+  items.forEach((it, idx) => {
+    const key = mod.itemGroup ? mod.itemGroup.key(it) : '';
+    let g = byKey.get(key);
+    if (!g) {
+      g = { key, first: it, rows: [] };
+      byKey.set(key, g);
+      out.push(g);
+    }
+    g.rows.push({ it, idx });
+  });
+  return out;
 }
 
 const num = (v: unknown) => {
@@ -176,6 +218,9 @@ const num = (v: unknown) => {
 };
 const round = (n: number) => Math.round(n * 100) / 100;
 const filled = (v: unknown) => v !== null && v !== undefined && v !== '';
+const txt = (v: unknown) => String(v ?? '').trim();
+/** Daftar nilai unik (urutan kemunculan) digabung koma, dipotong agar muat VARCHAR(255) */
+const joinUniq = (xs: unknown[]) => [...new Set(xs.map(txt).filter(Boolean))].join(', ').slice(0, 255);
 const approved = (it: Record<string, any>) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved) || it.is_approved === true;
 
 const kabeng = (trigger: string): FlowStep => ({
@@ -309,15 +354,45 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     headerFields: [
       { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
       { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
-      { name: 'nomor_apr', label: 'Nomor APR', type: 'text', uppercase: true, list: true },
-      { name: 'supplier_id', label: 'Supplier', type: 'lookup', lookup: 'vendors', fill: { supplier: 'name' }, required: true },
-      { name: 'supplier', label: 'Nama Supplier', type: 'text', computed: true, list: true },
+      // Multi vendor: vendor & Nomor APR diisi per grup item. Kolom header = ringkasan semua vendor / APR (otomatis).
+      { name: 'nomor_apr', label: 'Nomor APR', type: 'text', computed: true, list: true },
+      { name: 'supplier_id', label: 'Supplier', type: 'lookup', lookup: 'vendors', computed: true, legacy: true },
+      { name: 'supplier', label: 'Vendor / Supplier', type: 'text', computed: true, list: true },
       { name: 'grand_total_cost', label: 'Total Cost', type: 'money', computed: true, list: true },
       { name: 'grand_total_jual', label: 'Total Jual', type: 'money', computed: true },
       { name: 'lampiran_url', label: 'Lampiran Bukti', type: 'file' },
     ],
     itemTitle: 'Daftar Spare Part',
+    itemGroup: {
+      fields: ['supplier_id', 'supplier', 'nomor_apr'],
+      key: (it) => `${txt(it.supplier_id) || txt(it.supplier).toUpperCase()}|${txt(it.nomor_apr).toUpperCase()}`,
+      title: (it) => txt(it.supplier) || 'Vendor belum dipilih',
+      sub: (it) => (txt(it.nomor_apr) ? `APR ${txt(it.nomor_apr)}` : 'Nomor APR belum diisi'),
+      addLabel: 'Tambah Vendor / Supplier',
+      noun: 'Vendor',
+    },
+    validateItems(items) {
+      // Satu vendor = satu Nomor APR, dan Nomor APR tiap vendor berbeda
+      const aprOf = new Map<string, string>();
+      const vendorOf = new Map<string, string>();
+      for (const it of items) {
+        const v = txt(it.supplier_id);
+        const name = txt(it.supplier) || v;
+        const apr = txt(it.nomor_apr).toUpperCase();
+        if (!v) continue;
+        if (aprOf.has(v) && aprOf.get(v) !== apr) return `Vendor ${name} dipakai di lebih dari satu grup. Satu vendor hanya boleh punya satu Nomor APR`;
+        aprOf.set(v, apr);
+        if (apr) {
+          if (vendorOf.has(apr) && vendorOf.get(apr) !== v) return `Nomor APR ${apr} dipakai lebih dari satu vendor. Setiap vendor harus punya Nomor APR berbeda`;
+          vendorOf.set(apr, v);
+        }
+      }
+      return null;
+    },
     itemFields: [
+      { name: 'supplier_id', label: 'Vendor / Supplier', type: 'lookup', lookup: 'vendors', fill: { supplier: 'name' }, required: true },
+      { name: 'supplier', label: 'Nama Vendor', type: 'text', computed: true },
+      { name: 'nomor_apr', label: 'Nomor APR', type: 'text', uppercase: true },
       { name: 'part_number', label: 'Part Number', type: 'lookup', lookup: 'master_parts', fill: { description: 'description', harga_het: 'het' }, required: true, uppercase: true },
       { name: 'description', label: 'Deskripsi', type: 'text', required: true },
       { name: 'harga_het', label: 'HET', type: 'money', required: true },
@@ -340,6 +415,13 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       const ok = items.filter(approved);
       h.grand_total_cost = round(ok.reduce((s, it) => s + num(it.subtotal), 0));
       h.grand_total_jual = round(ok.reduce((s, it) => s + num(it.subtotal_jual), 0));
+      // Ringkasan vendor & Nomor APR di header (dokumen lama tanpa vendor per item tetap memakai isian header)
+      const src = (ok.length ? ok : items).filter((it) => filled(it.supplier_id) || filled(it.supplier));
+      if (src.length) {
+        h.supplier_id = src[0].supplier_id ?? null;
+        h.supplier = joinUniq(src.map((it) => it.supplier));
+        h.nomor_apr = joinUniq(src.map((it) => txt(it.nomor_apr).toUpperCase())) || null;
+      }
     },
   },
   mediator: {
