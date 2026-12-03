@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { api, errMsg, uploadAttachment, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber, today } from '../lib/utils';
-import { activeSteps, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleKey } from '../../shared/config';
+import { activeSteps, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleDef, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import { FieldInput } from '../components/FieldInput';
@@ -40,6 +40,22 @@ import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, Me
 type Row = Record<string, any>;
 const NUMERIC = ['money', 'number', 'percent'];
 const empty = (v: unknown) => v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v));
+
+let gSeq = 0;
+/** ID grup item di form (mis. grup vendor Spare Part); hanya dipakai di browser, tidak disimpan */
+const newGid = () => `g${Date.now().toString(36)}${(gSeq++).toString(36)}`;
+/** Beri ID grup (`_g`) pada item yang belum punya, dikelompokkan menurut kunci grup modul */
+function assignGroups(mod: ModuleDef, list: Row[]): Row[] {
+  const grp = mod.itemGroup;
+  if (!grp) return list;
+  const ids = new Map<string, string>();
+  return list.map((it) => {
+    if (it._g) return it;
+    const k = grp.key(it);
+    if (!ids.has(k)) ids.set(k, newGid());
+    return { ...it, _g: ids.get(k) };
+  });
+}
 
 function blankItem(fields: Field[]) {
   const it: Row = { is_approved: 1 };
@@ -88,9 +104,13 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [regOpen, setRegOpen] = useState(false);
   const [conflicts, setConflicts] = useState<Row[] | null>(null);
   /** Popup tambah vendor baru: field lookup vendor yang memanggil + baris item (null = header) */
-  const [vendorReg, setVendorReg] = useState<{ field: Field; idx: number | null; text: string } | null>(null);
+  const [vendorReg, setVendorReg] = useState<{ field: Field; idx: number | null; text: string; gid?: string } | null>(null);
   const itemFields = mod.itemFields || [];
-  const gridFields = itemFields.filter((f) => !layout.hideInGrid?.includes(f.name));
+  /** Item berkelompok (Spare Part: grup per vendor dengan Nomor APR sendiri). Field grup diisi di kepala grup. */
+  const grp = mod.itemGroup;
+  const groupFieldSet = useMemo(() => new Set(grp?.fields || []), [grp]);
+  const rowFields = useMemo(() => itemFields.filter((f) => !groupFieldSet.has(f.name)), [itemFields, groupFieldSet]);
+  const gridFields = rowFields.filter((f) => !layout.hideInGrid?.includes(f.name));
   /** Desktop: semua modul memakai grid rapat ala Excel; HP: kartu per baris */
   const useTable = true;
 
@@ -113,7 +133,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     const applyLocal = () => {
       if (!local) return false;
       setHeader(local.header || {});
-      setItems(local.items || []);
+      setItems(assignGroups(mod, local.items || []));
       setCabangId(String(local.cabangId || ''));
       setSavedAt(local.at ? new Date(local.at) : null);
       setRestored(true);
@@ -140,7 +160,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           setDocNumber(d[mod.numberField] || '');
           if (!(local && local.at && new Date(local.at) > new Date(String(d.updated_at || 0).replace(' ', 'T')) && applyLocal())) {
             setHeader(d);
-            setItems(r.data.items || []);
+            setItems(assignGroups(mod, r.data.items || []));
             setCabangId(String(d.cabang_id));
           }
           setLoaded(true);
@@ -157,7 +177,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           if (f.type === 'date' && f.required) h[f.name] = today();
         }
         setHeader(h);
-        setItems(mod.itemFields ? [blankItem(itemFields)] : []);
+        setItems(mod.itemFields ? assignGroups(mod, [blankItem(itemFields)]) : []);
         setCabangId(String(user?.cabang_id || user?.cabang_ids?.[0] || ''));
       }
       setLoaded(true);
@@ -273,14 +293,46 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       }),
     );
   };
-  const addItem = (focus = true) => {
+  /** Tambah baris. Item berkelompok: baris baru masuk ke grup `gid` (default grup terakhir) & mewarisi field grupnya. */
+  const addItem = (focus = true, gid?: string) => {
     touch();
-    setItems((l) => [...l, blankItem(itemFields)]);
+    setItems((l) => {
+      const it = blankItem(itemFields);
+      if (!grp) return [...l, it];
+      const g = gid ?? l[l.length - 1]?._g ?? newGid();
+      const src = l.find((x) => x._g === g);
+      it._g = g;
+      if (src) for (const k of grp.fields) it[k] = src[k];
+      const last = l.map((x) => x._g).lastIndexOf(g);
+      return last >= 0 ? [...l.slice(0, last + 1), it, ...l.slice(last + 1)] : [...l, it];
+    });
     if (focus)
       setTimeout(() => {
-        const rows = document.querySelectorAll<HTMLElement>('[data-item-row]');
+        const rows = [...document.querySelectorAll<HTMLElement>(gid ? `[data-group="${gid}"] [data-item-row]` : '[data-item-row]')].filter((r) => r.offsetParent);
         rows[rows.length - 1]?.querySelector<HTMLElement>('input:not([disabled]),select')?.focus();
       }, 50);
+  };
+  /** Grup item (vendor) baru dengan satu baris kosong */
+  const addGroup = () => {
+    touch();
+    const g = newGid();
+    setItems((l) => [...l, { ...blankItem(itemFields), _g: g }]);
+    setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-group="${g}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.querySelector<HTMLElement>('input:not([disabled])')?.focus();
+    }, 60);
+  };
+  const delGroup = (g: string) => {
+    const n = items.filter((x) => x._g === g).length;
+    if (n > 1 && !confirm(`Hapus ${grp?.noun.toLowerCase() || 'grup'} ini beserta ${n} barisnya?`)) return;
+    touch();
+    setItems((l) => l.filter((x) => x._g !== g));
+  };
+  /** Ubah field grup: disalin ke semua baris dalam grup */
+  const setGroup = (g: string, patch: Row) => {
+    touch();
+    setItems((l) => l.map((x) => (x._g === g ? { ...x, ...patch } : x)));
   };
   const dupItem = (idx: number) => {
     touch();
@@ -308,6 +360,22 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     mod.compute?.(h, its);
     return { h, its };
   }, [header, items, mod]);
+
+  /** Grup item menurut `_g`, urut sesuai kemunculan pertama (kosong bila modul tidak berkelompok) */
+  const groups = useMemo(() => {
+    if (!grp) return [] as { g: string; idxs: number[] }[];
+    const order: string[] = [];
+    const byG = new Map<string, number[]>();
+    items.forEach((it, i) => {
+      const g = String(it._g || '');
+      if (!byG.has(g)) {
+        byG.set(g, []);
+        order.push(g);
+      }
+      byG.get(g)!.push(i);
+    });
+    return order.map((g) => ({ g, idxs: byG.get(g)! }));
+  }, [items, grp]);
 
   // ---------- deteksi invoice ganda (Fee Mediator) ----------
   useEffect(() => {
@@ -351,14 +419,31 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     if (mod.itemFields) {
       if (!items.length) e.__items = 'Minimal satu baris wajib diisi';
       items.forEach((it, i) => {
-        for (const f of itemFields) if (f.required && !f.computed && empty(it[f.name])) e[`${i}:${f.name}`] = `${f.label} wajib diisi`;
+        for (const f of rowFields) if (f.required && !f.computed && empty(it[f.name])) e[`${i}:${f.name}`] = `${f.label} wajib diisi`;
       });
+      // Field grup (mis. Vendor & Nomor APR) wajib diisi sesuai aturan field & tidak boleh sama dengan grup lain
+      const seen = new Set<string>();
+      for (const { g, idxs } of groups) {
+        const it = items[idxs[0]];
+        for (const f of itemFields) {
+          if (!groupFieldSet.has(f.name) || f.computed) continue;
+          const val = String(it[f.name] ?? '').trim().toUpperCase();
+          if (!val) {
+            if (f.required) e[`g:${g}:${f.name}`] = `${f.label} wajib diisi`;
+            continue;
+          }
+          const k = `${f.name}:${val}`;
+          if (seen.has(k)) e[`g:${g}:${f.name}`] = `${f.label} sudah dipakai ${grp?.noun.toLowerCase() || 'grup'} lain`;
+          else seen.add(k);
+        }
+      }
     }
     return e;
-  }, [cabangId, header, items, mod, itemFields, isRequired]);
+  }, [cabangId, header, items, mod, itemFields, rowFields, groups, groupFieldSet, isRequired]);
   const errCount = Object.keys(errors).length;
   const showErr = (k: string) => (tried ? errors[k] : undefined);
   const badItemRows = new Set(Object.keys(errors).filter((k) => /^\d+:/.test(k)).map((k) => Number(k.split(':')[0])));
+  const badGroups = new Set(Object.keys(errors).filter((k) => k.startsWith('g:')).map((k) => k.split(':')[1]));
 
   const sectionState = (s: FormSection) => {
     let req = 0;
@@ -376,8 +461,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       }
     }
     if (s.items) {
-      req += Math.max(items.length, 1);
-      bad += errors.__items ? 1 : badItemRows.size;
+      req += Math.max(items.length, 1) + groups.length;
+      bad += errors.__items ? 1 : badItemRows.size + badGroups.size;
     }
     return { req, bad };
   };
@@ -449,7 +534,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           return;
         }
       }
-      const payload = { cabang_id: cabangId, header, items, submit, edit_notes: editNote };
+      // Item berkelompok dikirim berurutan per grup (urutan cetak & detail)
+      const ordered = grp ? groups.flatMap((x) => x.idxs.map((i) => items[i])) : items;
+      const payload = { cabang_id: cabangId, header, items: ordered, submit, edit_notes: editNote };
       let id = editId || 0;
       if (editId) {
         await api.put(`/tx/${moduleKey}/${editId}`, payload);
@@ -646,14 +733,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   };
 
   /** Lookup vendor: tombol "Tambah Vendor baru" di dropdown membuka popup registrasi vendor */
-  const vendorCreate = (f: Field, idx: number | null) =>
+  const vendorCreate = (f: Field, idx: number | null, gid?: string) =>
     f.type === 'lookup' && f.lookup === 'vendors' && !f.computed
-      ? { onCreate: (text: string) => setVendorReg({ field: f, idx, text }), createLabel: 'Tambah Vendor baru' }
+      ? { onCreate: (text: string) => setVendorReg({ field: f, idx, text, gid }), createLabel: 'Tambah Vendor baru' }
       : {};
   const onVendorSaved = (v: Row) => {
     if (!vendorReg) return;
-    const { field, idx } = vendorReg;
-    const apply = idx === null ? patchH : (p: Row) => setI(idx, p);
+    const { field, idx, gid } = vendorReg;
+    const apply = gid ? (p: Row) => setGroup(gid, p) : idx === null ? patchH : (p: Row) => setI(idx, p);
     const p: Row = { [field.name]: v.id };
     for (const [dst, col] of Object.entries(field.fill || {})) p[dst] = v[col];
     apply(p);
@@ -696,42 +783,24 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       <IconBtn title="Duplikat baris" onClick={() => dupItem(idx)}>
         <Copy className="h-4 w-4" />
       </IconBtn>
-      <IconBtn title="Hapus baris" danger onClick={() => delItem(idx)} disabled={items.length === 1}>
+      <IconBtn title="Hapus baris" danger onClick={() => delItem(idx)} disabled={grp ? items.filter((x) => x._g === items[idx]?._g).length === 1 : items.length === 1}>
         <Trash2 className="h-4 w-4" />
       </IconBtn>
     </div>
   );
 
-  const itemsBlock = (
-    <div>
-      {dups.length > 0 && (
-        <div className="mx-5 mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold">Terdeteksi nomor invoice ganda ({dups.length})</div>
-            <ul className="mt-1 space-y-0.5 text-xs">
-              {dups.map((d, i) => (
-                <li key={i}>
-                  <b className="font-mono">{d.no_invoice}</b>
-                  {d.baris ? ` (baris ${d.baris})` : ''}
-                  {d.source === 'form' ? ' diinput lebih dari 1 baris di form ini' : ` sudah dipakai di ${d.no_pengajuan}${d.nama_mediator ? ` • ${d.nama_mediator}` : ''}${d.cabang_name ? ` • ${d.cabang_name}` : ''}`}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-      {tried && errors.__items && <div className="mx-5 mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700" data-err="1">{errors.__items}</div>}
-
+  /** Grid (desktop) & kartu (HP) untuk baris `idxs`; `gid` = grup item (Enter di baris terakhir menambah baris ke grup ini) */
+  const rowsView = (idxs: number[], gid?: string) => (
+    <>
       {/* Grid baris (desktop) */}
       {useTable && (
         <div
-          className="hidden overflow-x-auto px-4 pt-4 sm:px-5 md:block"
+          className={cn('hidden overflow-x-auto md:block', gid ? 'px-3 pt-3' : 'px-4 pt-4 sm:px-5')}
           onKeyDown={(e) => {
             const row = (e.target as HTMLElement).closest('[data-item-row]');
-            if (e.key === 'Enter' && row && (e.target as HTMLElement).tagName === 'INPUT' && Number(row.getAttribute('data-item-row')) === items.length - 1) {
+            if (e.key === 'Enter' && row && (e.target as HTMLElement).tagName === 'INPUT' && Number(row.getAttribute('data-item-row')) === idxs[idxs.length - 1]) {
               e.preventDefault();
-              addItem();
+              addItem(true, gid);
             }
           }}
         >
@@ -756,13 +825,15 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               </tr>
             </thead>
             <tbody>
-              {items.map((it, idx) => (
+              {idxs.map((idx, pos) => {
+                const it = items[idx];
+                return (
                 <tr
                   key={idx}
                   data-item-row={idx}
                   className={cn('bg-white transition-colors hover:bg-brand-50/40 dark:bg-slate-900 dark:hover:bg-slate-800/60', badItemRows.has(idx) && tried && '!bg-red-50/70 dark:!bg-red-900/10', it.is_approved === 0 && 'opacity-60')}
                 >
-                  <td className="border border-slate-200 px-1 text-center text-[11px] font-semibold text-slate-400 dark:border-slate-700">{idx + 1}</td>
+                  <td className="border border-slate-200 px-1 text-center text-[11px] font-semibold text-slate-400 dark:border-slate-700">{pos + 1}</td>
                   {gridFields.map((f) => (
                     <td key={f.name} className="border border-slate-200 p-0.5 dark:border-slate-700">
                       {itemCell(f, it, idx, true)}
@@ -770,15 +841,17 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   ))}
                   <td className="border border-slate-200 px-1 dark:border-slate-700">{rowActions(idx)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
       {/* Kartu per baris (HP selalu; desktop untuk modul berkolom banyak) */}
-      <div className="space-y-3 p-4 sm:p-5 md:hidden">
-        {items.map((it, idx) => {
+      <div className={cn('space-y-3 md:hidden', gid ? 'p-3' : 'p-4 sm:p-5')}>
+        {idxs.map((idx, pos) => {
+          const it = items[idx];
           const titleVal = layout.itemTitleField ? computed.its[idx]?.[layout.itemTitleField] ?? it[layout.itemTitleField] : '';
           const sub = layout.itemTotalField ? computed.its[idx]?.[layout.itemTotalField] : undefined;
           return (
@@ -791,14 +864,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
               )}
             >
               <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
-                <span className="flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-100 px-1.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{idx + 1}</span>
+                <span className="flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-100 px-1.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{pos + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold">{titleVal || <span className="font-normal text-slate-400">Baris baru</span>}</span>
                 {sub !== undefined && <span className="whitespace-nowrap text-sm font-bold tabular-nums text-brand-700">{formatCurrency(sub)}</span>}
                 {it.is_approved === 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">Ditolak approver</span>}
                 {rowActions(idx)}
               </div>
               <div className="grid grid-cols-2 gap-3 p-4 lg:grid-cols-4">
-                {itemFields.map((f) => (
+                {rowFields.map((f) => (
                   <div key={f.name} className={cn(f.name === layout.itemTitleField || f.type === 'lookup' ? 'col-span-2' : '', f.type === 'lookup' && 'lg:col-span-2')}>
                     <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
                       {f.label}
@@ -814,6 +887,112 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         })}
       </div>
 
+    </>
+  );
+
+  /** Kepala grup: field grup (mis. Vendor & Nomor APR), subtotal grup, dan baris-barisnya */
+  const groupField = (g: string, first: Row, name: string) => {
+    const f = itemFields.find((x) => x.name === name);
+    if (!f || f.computed) return null;
+    const err = showErr(`g:${g}:${name}`);
+    return (
+      <div key={name} data-err={err ? '1' : undefined} className={cn('min-w-0', f.type === 'lookup' ? 'sm:flex-[2]' : 'sm:flex-1')}>
+        <label className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500">
+          {f.label}
+          {f.required && <span className="text-red-500">*</span>}
+        </label>
+        <FieldInput
+          field={f}
+          value={first[name]}
+          invalid={!!err}
+          onChange={(v) => {
+            const clear = f.fill && empty(v) ? Object.fromEntries(Object.keys(f.fill).map((k) => [k, ''])) : {};
+            setGroup(g, { [name]: v, ...clear });
+          }}
+          onPick={(row) => pickFill(f.fill, row, (p) => setGroup(g, p))}
+          {...vendorCreate(f, null, g)}
+        />
+        {err && <div className="mt-0.5 text-[11px] text-red-600">{err}</div>}
+      </div>
+    );
+  };
+  const groupCard = (g: string, idxs: number[], gi: number) => {
+    const first = items[idxs[0]] || {};
+    const its = idxs.map((i) => computed.its[i] || {});
+    const ok = its.filter((x) => x.is_approved !== 0);
+    const tf = layout.itemTotalField;
+    const subtotal = tf ? ok.reduce((t, x) => t + (Number(x[tf]) || 0), 0) : 0;
+    const qty = ok.reduce((t, x) => t + (Number(x.qty) || 0), 0);
+    const bad = tried && badGroups.has(g);
+    return (
+      <div
+        key={g}
+        data-group={g}
+        className={cn('mx-4 mt-4 overflow-visible rounded-xl border bg-white shadow-sm sm:mx-5 dark:bg-slate-900', bad ? 'border-red-300 dark:border-red-800' : 'border-slate-200 dark:border-slate-800')}
+      >
+        <div className="flex flex-col gap-3 rounded-t-xl border-b border-slate-200 bg-gradient-to-r from-brand-50/80 to-white px-3 py-3 sm:flex-row sm:items-start sm:px-4 dark:border-slate-800 dark:from-brand-900/20 dark:to-slate-900">
+          <div className="flex items-center gap-2 sm:mt-5">
+            <span className="flex h-8 min-w-8 items-center justify-center rounded-lg bg-brand-700 px-2 text-xs font-bold text-white">{gi + 1}</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 sm:hidden">{grp!.noun} {gi + 1}</span>
+            <div className="ml-auto sm:hidden">
+              <IconBtn title={`Hapus ${grp!.noun.toLowerCase()}`} danger onClick={() => delGroup(g)} disabled={groups.length === 1}>
+                <Trash2 className="h-4 w-4" />
+              </IconBtn>
+            </div>
+          </div>
+          {grp!.fields.map((name) => groupField(g, first, name))}
+          <div className="flex items-end justify-between gap-3 sm:block sm:min-w-[150px] sm:text-right">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Subtotal {grp!.noun}</div>
+            <div className="text-right">
+              <div className="text-base font-bold tabular-nums text-brand-700 dark:text-brand-200">{formatCurrency(subtotal)}</div>
+              <div className="text-[11px] text-slate-500">
+                {idxs.length} baris • {formatNumber(qty)} pcs
+              </div>
+            </div>
+          </div>
+          <div className="hidden sm:mt-5 sm:block">
+            <IconBtn title={`Hapus ${grp!.noun.toLowerCase()}`} danger onClick={() => delGroup(g)} disabled={groups.length === 1}>
+              <Trash2 className="h-4 w-4" />
+            </IconBtn>
+          </div>
+        </div>
+        {rowsView(idxs, g)}
+        <div className="px-3 pb-3 pt-2">
+          <button
+            type="button"
+            onClick={() => addItem(true, g)}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" /> Tambah baris ke {String(first.supplier || '').trim() || `${grp!.noun.toLowerCase()} ${gi + 1}`}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const itemsBlock = (
+    <div>
+      {dups.length > 0 && (
+        <div className="mx-5 mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-900/20">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">Terdeteksi nomor invoice ganda ({dups.length})</div>
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {dups.map((d, i) => (
+                <li key={i}>
+                  <b className="font-mono">{d.no_invoice}</b>
+                  {d.baris ? ` (baris ${d.baris})` : ''}
+                  {d.source === 'form' ? ' diinput lebih dari 1 baris di form ini' : ` sudah dipakai di ${d.no_pengajuan}${d.nama_mediator ? ` • ${d.nama_mediator}` : ''}${d.cabang_name ? ` • ${d.cabang_name}` : ''}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+      {tried && errors.__items && <div className="mx-5 mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700" data-err="1">{errors.__items}</div>}
+
+      {grp ? groups.map((x, gi) => groupCard(x.g, x.idxs, gi)) : rowsView(items.map((_, i) => i))}
+
       <div className="mx-4 mt-2 hidden items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 sm:mx-5 md:flex dark:border-slate-700 dark:bg-slate-900">
         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{totalField?.label || 'Total'}</span>
         <span className="text-base font-bold tabular-nums">{formatCurrency(total)}</span>
@@ -826,10 +1005,10 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       <div className="px-4 pb-4 sm:px-5 sm:pb-5 md:pt-3">
         <button
           type="button"
-          onClick={() => addItem()}
+          onClick={() => (grp ? addGroup() : addItem())}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-white/60 py-2.5 text-sm font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50/40 hover:text-brand-700 dark:border-slate-700 dark:hover:bg-slate-800"
         >
-          <Plus className="h-4 w-4" /> {layout.addLabel || 'Tambah baris'}
+          <Plus className="h-4 w-4" /> {grp ? grp.addLabel : layout.addLabel || 'Tambah baris'}
         </button>
         {<p className="mt-2 hidden text-center text-[11px] text-slate-400 md:block">Tips: tekan Enter di baris terakhir untuk menambah baris baru • Ctrl+S simpan draft</p>}
       </div>
@@ -1028,11 +1207,19 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
                   </div>
                   <div className="min-w-0 flex-1">
                     <h2 className="font-semibold leading-tight">{s.title}</h2>
-                    {s.desc && <p className="text-xs text-slate-500">{s.items ? `${items.length} baris • ${s.desc}` : s.desc}</p>}
+                    {s.desc && <p className="text-xs text-slate-500">{s.items ? `${grp ? `${groups.length} ${grp.noun.toLowerCase()} • ` : ''}${items.length} baris • ${s.desc}` : s.desc}</p>}
                   </div>
                   {s.items ? (
-                    <button type="button" onClick={() => addItem()} className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-200">
-                      <Plus className="h-3.5 w-3.5" /> {layout.addLabel || 'Tambah'}
+                    <button type="button" onClick={() => (grp ? addGroup() : addItem())} className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-200">
+                      <Plus className="h-3.5 w-3.5" />{' '}
+                      {grp ? (
+                        <>
+                          <span className="sm:hidden">{grp.noun}</span>
+                          <span className="hidden sm:inline">{grp.addLabel}</span>
+                        </>
+                      ) : (
+                        layout.addLabel || 'Tambah'
+                      )}
                     </button>
                   ) : st.req > 0 ? (
                     done ? (

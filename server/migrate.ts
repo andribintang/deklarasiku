@@ -86,6 +86,17 @@ for (const m of MODULE_LIST) {
   if (n) console.log(`~ ${m.table}: total ${n} dokumen dihitung ulang (item tidak disetujui dikeluarkan)`);
 }
 
+// Spare Part multi vendor: vendor & Nomor APR kini per item. Item dokumen lama mewarisi vendor & APR dari header.
+// Aman dijalankan berulang (hanya item yang belum punya vendor).
+{
+  const [r]: any = await conn.query(
+    `UPDATE sparepart_purchase_items i JOIN sparepart_purchases p ON p.id = i.parent_id
+     SET i.supplier_id = p.supplier_id, i.supplier = p.supplier, i.nomor_apr = p.nomor_apr
+     WHERE (i.supplier_id IS NULL OR i.supplier_id = '') AND (i.supplier IS NULL OR i.supplier = '') AND p.supplier_id IS NOT NULL`,
+  );
+  if (r.affectedRows) console.log(`~ sparepart_purchase_items: ${r.affectedRows} item mewarisi vendor & Nomor APR dari header`);
+}
+
 // Kolom tambahan tabel users (ditambahkan setelah tabel dibuat)
 {
   const [cols] = await conn.query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'", [env.DB_NAME]);
