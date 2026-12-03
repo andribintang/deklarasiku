@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 
 export default function Profile() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, setSession } = useAuth();
   const toast = useToast();
   const [name, setName] = useState(user!.display_name);
   const [phone, setPhone] = useState(user!.phone_number || '');
@@ -70,7 +70,7 @@ export default function Profile() {
         <h3 className="font-semibold sm:col-span-2">Ganti Password</h3>
         <div><label className="label">Password lama</label><PasswordInput autoComplete="current-password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} /></div>
         <div><label className="label">Password baru</label><PasswordInput autoComplete="new-password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} /></div>
-        <div><Button loading={busy === 'pw'} onClick={() => run('pw', () => api.post('/auth/change-password', pw).then(() => setPw({ old_password: '', new_password: '' })), 'Password diubah')}>Ganti Password</Button></div>
+        <div><Button loading={busy === 'pw'} onClick={() => run('pw', () => api.post('/auth/change-password', pw).then(async (r) => { setPw({ old_password: '', new_password: '' }); await setSession(r.data.token); }), 'Password diubah')}>Ganti Password</Button></div>
       </div>
     </div>
   );

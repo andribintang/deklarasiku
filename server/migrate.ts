@@ -112,6 +112,11 @@ for (const m of MODULE_LIST) {
     await conn.query('UPDATE users SET approved_at = created_at WHERE approved_at IS NULL');
     console.log('+ kolom users.approved_at');
   }
+  if (!have.has('token_version')) {
+    // Naik setiap password diganti / di-reset admin → sesi login lama di perangkat lain otomatis berakhir
+    await conn.query('ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 0 AFTER approved_at');
+    console.log('+ kolom users.token_version');
+  }
 }
 // Master mediator: status aktif (mediator nonaktif tidak muncul di form Fee Mediator)
 {

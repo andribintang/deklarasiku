@@ -1,9 +1,14 @@
 import { Router } from 'express';
-import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken } from '../auth.js';
+import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken, tokenFor } from '../auth.js';
+import { changePwByUser, clearFileCookie, clientIp, loginByAccount, loginByIp, registerByIp } from '../security.js';
+import { passwordProblem } from '../../shared/password.js';
 import { exec, one, q } from '../db.js';
 import { ADMIN_ROLES, isBranchRole } from '../../shared/config.js';
 
 export const router = Router();
+
+/** Hash acak untuk menyamakan waktu respons login saat email tidak terdaftar. */
+const DUMMY_HASH = '$2a$10$CPWkwpkfOQ/JIP//5hz3.OFiDLNaJSctgyNVs6tO68dLXzF5f.XfW';
 
 async function profile(id: number) {
   const u = await loadUser(id);
@@ -13,6 +18,8 @@ async function profile(id: number) {
   const primary = cab.find((c: any) => Number(c.id) === Number(u?.cabang_id)) || cab[0];
   return {
     ...u,
+    token_version: undefined,
+    must_change_password: undefined,
     cabang_name: primary?.name || null,
     cabang_names: cab.map((c: any) => c.name),
     signature: row?.signature || null,
@@ -28,10 +35,21 @@ router.post(
   ah(async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
+    const ip = clientIp(req);
+    const acct = `${ip}|${email}`;
+    loginByIp.check(ip, 'percobaan login gagal');
+    loginByAccount.check(acct, 'percobaan login gagal');
     const row = await one<any>('SELECT * FROM users WHERE email = ?', [email]);
-    if (!row || !(await checkPassword(password, row.password_hash))) throw new HttpError(401, 'Email atau password salah');
+    // bcrypt tetap dijalankan walau email tidak ada, agar waktu respons tidak membocorkan email terdaftar
+    const ok = await checkPassword(password, row?.password_hash || DUMMY_HASH);
+    if (!row || !ok) {
+      loginByIp.hit(ip);
+      loginByAccount.hit(acct);
+      throw new HttpError(401, 'Email atau password salah');
+    }
+    loginByAccount.reset(acct);
     await exec('UPDATE users SET last_login_at = NOW() WHERE id = ?', [row.id]);
-    res.json({ token: signToken(row.id), user: await profile(row.id) });
+    res.json({ token: signToken(row.id, Number(row.token_version || 0)), user: await profile(row.id) });
   }),
 );
 
@@ -41,10 +59,16 @@ router.post(
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     const name = String(req.body?.display_name || '').trim();
-    if (!email || !name || password.length < 6) throw new HttpError(400, 'Nama, email, dan password (min. 6 karakter) wajib diisi');
+    registerByIp.check(clientIp(req), 'pendaftaran dari jaringan ini');
+    if (!email || !name) throw new HttpError(400, 'Nama, email, dan password wajib diisi');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) throw new HttpError(400, 'Format email tidak valid');
+    if (name.length > 150) throw new HttpError(400, 'Nama terlalu panjang');
+    const pwErr = passwordProblem(password, email);
+    if (pwErr) throw new HttpError(400, pwErr);
     if (await one('SELECT id FROM users WHERE email = ?', [email])) throw new HttpError(409, 'Email sudah terdaftar');
     const r = await exec(
-      'INSERT INTO users (email, password_hash, display_name, role, phone_number, cabang_id, cabang_ids, is_active) VALUES (?,?,?,?,?,?,?,0)',
+      // Password dipilih sendiri saat daftar → tidak perlu dipaksa ganti
+      'INSERT INTO users (email, password_hash, display_name, role, phone_number, cabang_id, cabang_ids, is_active, password_changed_at) VALUES (?,?,?,?,?,?,?,0,NOW())',
       [
         email,
         await hashPassword(password),
@@ -55,8 +79,9 @@ router.post(
         JSON.stringify(req.body?.cabang_id ? [Number(req.body.cabang_id)] : []),
       ],
     );
+    registerByIp.hit(clientIp(req));
     await notifyPendingRegistration(r.insertId).catch((e) => console.error('notif pendaftar gagal:', e));
-    res.json({ token: signToken(r.insertId), user: await profile(r.insertId) });
+    res.json({ token: signToken(r.insertId, 0), user: await profile(r.insertId) });
   }),
 );
 
@@ -134,13 +159,25 @@ router.post(
   '/change-password',
   requireAuth(true),
   ah(async (req, res) => {
+    if (req.user!.impersonated_by) throw new HttpError(403, 'Tidak dapat mengganti password saat impersonasi');
+    const key = String(req.user!.id);
+    changePwByUser.check(key, 'percobaan password lama yang salah');
     const row = await one<any>('SELECT password_hash FROM users WHERE id = ?', [req.user!.id]);
-    if (!(await checkPassword(String(req.body?.old_password || ''), row.password_hash))) throw new HttpError(400, 'Password lama salah');
+    if (!(await checkPassword(String(req.body?.old_password || ''), row.password_hash))) {
+      changePwByUser.hit(key);
+      throw new HttpError(400, 'Password lama salah');
+    }
+    changePwByUser.reset(key);
     const np = String(req.body?.new_password || '');
-    if (np.length < 6) throw new HttpError(400, 'Password baru minimal 6 karakter');
+    const pwErr = passwordProblem(np, req.user!.email);
+    if (pwErr) throw new HttpError(400, pwErr);
     if (np === String(req.body?.old_password || '')) throw new HttpError(400, 'Password baru harus berbeda dari password lama');
-    await exec('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?', [await hashPassword(np), req.user!.id]);
-    res.json({ ok: true });
+    // token_version naik → sesi di perangkat lain berakhir; perangkat ini langsung menerima token baru
+    await exec('UPDATE users SET password_hash = ?, password_changed_at = NOW(), token_version = token_version + 1 WHERE id = ?', [
+      await hashPassword(np),
+      req.user!.id,
+    ]);
+    res.json({ ok: true, token: await tokenFor(req.user!.id) });
   }),
 );
 
@@ -154,7 +191,9 @@ router.post(
     if (!target) throw new HttpError(404, 'User tidak ditemukan');
     // Saat sedang impersonasi, ganti langsung ke user lain dengan tetap mengingat super admin asli
     const orig = req.user!.impersonated_by || req.user!.id;
-    res.json({ token: target.id === orig ? signToken(orig) : signToken(target.id, orig), user: await profile(target.id) });
+    const origUser = await loadUser(orig);
+    // Token impersonasi diikat ke versi token Super Admin asli (ganti password Super Admin = semua impersonasi berakhir)
+    res.json({ token: target.id === orig ? await tokenFor(orig) : signToken(target.id, origUser!.token_version, orig), user: await profile(target.id) });
   }),
 );
 
@@ -165,6 +204,12 @@ router.post(
   ah(async (req, res) => {
     const orig = req.user!.impersonated_by;
     if (!orig) throw new HttpError(400, 'Tidak sedang impersonasi');
-    res.json({ token: signToken(orig), user: await profile(orig) });
+    res.json({ token: await tokenFor(orig), user: await profile(orig) });
   }),
 );
+
+/** Keluar: hapus cookie akses file lampiran. */
+router.post('/logout', (_req, res) => {
+  clearFileCookie(res);
+  res.json({ ok: true });
+});

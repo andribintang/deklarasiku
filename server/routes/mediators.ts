@@ -28,6 +28,8 @@ const TRACKED: Record<string, string> = {
 
 const norm = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
 const upper = (v: unknown) => norm(v).toUpperCase();
+/** "BUDI SANTOSO" → "B*** S***" */
+const maskName = (v: unknown) => norm(v).split(/\s+/).map((w) => (w ? w[0] + '***' : '')).join(' ');
 
 /** Catat field master mediator yang berubah (sumber: MASTER = halaman Data Mediator, PENGAJUAN = form Fee Mediator). */
 export async function logMediatorChanges(
@@ -193,10 +195,13 @@ router.get(
     if (hp.length < 9) return res.json([]);
     const exclude = Number(req.query.exclude) || 0;
     const rows = await q<any>(
-      'SELECT m.id, m.nama, m.no_hp, m.is_active, c.name AS cabang_name FROM mediators m LEFT JOIN cabang c ON c.id = m.cabang_id WHERE m.no_hp = ? AND m.id <> ? LIMIT 10',
+      'SELECT m.id, m.nama, m.no_hp, m.is_active, m.cabang_id, c.name AS cabang_name FROM mediators m LEFT JOIN cabang c ON c.id = m.cabang_id WHERE m.no_hp = ? AND m.id <> ? LIMIT 10',
       [hp, exclude],
     );
-    res.json(rows);
+    // User cabang tetap diberi tahu ada nomor ganda, tetapi nama mediator cabang lain disamarkan
+    const user = req.user!;
+    const mine = (r: any) => !isBranchRole(user.role) || (r.cabang_id && user.cabang_ids.includes(Number(r.cabang_id)));
+    res.json(rows.map((r) => (mine(r) ? r : { ...r, nama: maskName(r.nama) })));
   }),
 );
 

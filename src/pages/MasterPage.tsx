@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Fuse from 'fuse.js';
 import { Download, PencilLine, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { api, errMsg } from '../lib/api';
-import { exportExcel } from '../lib/excel';
+import { exportExcel, readSheet } from '../lib/excel';
 import { MASTERS } from '../../shared/masters';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
@@ -109,8 +108,7 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
 
   const importExcel = async (file: File) => {
     try {
-      const wb = XLSX.read(await file.arrayBuffer());
-      const data: any[] = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      const data: any[] = await readSheet(file);
       // Cocokkan judul kolom tanpa peduli huruf besar/kecil & spasi; kolom cabang juga menerima "Cabang", "Kode Cabang", "Nama Cabang"
       const norm = (x: string) => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
       const pick = (d: any, names: string[]) => {
@@ -192,7 +190,7 @@ export default function MasterPage({ masterKey }: { masterKey: string }) {
             {canWrite && (
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900">
                 <Upload className="h-4 w-4" /> Impor
-                <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => e.target.files?.[0] && importExcel(e.target.files[0])} />
+                <input type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => e.target.files?.[0] && importExcel(e.target.files[0])} />
               </label>
             )}
             {canWrite && <Button onClick={() => setEdit(blank())}><Plus className="h-4 w-4" /> Tambah</Button>}
