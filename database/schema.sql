@@ -107,8 +107,23 @@ CREATE TABLE IF NOT EXISTS mediators (
   rekening_bank VARCHAR(100) NULL,
   rekening_nomor VARCHAR(60) NULL,
   rekening_nama VARCHAR(150) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mediator_changes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  mediator_id INT NOT NULL,
+  field VARCHAR(40) NOT NULL,
+  old_value VARCHAR(500) NULL,
+  new_value VARCHAR(500) NULL,
+  source VARCHAR(20) NOT NULL DEFAULT 'MASTER',
+  doc_no VARCHAR(60) NULL,
+  user_id INT NULL,
+  user_name VARCHAR(150) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_mediator_changes_med (mediator_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS incentive_categories (

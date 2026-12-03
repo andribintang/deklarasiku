@@ -113,5 +113,13 @@ for (const m of MODULE_LIST) {
     console.log('+ kolom users.approved_at');
   }
 }
+// Master mediator: status aktif (mediator nonaktif tidak muncul di form Fee Mediator)
+{
+  const [cols] = await conn.query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'mediators'", [env.DB_NAME]);
+  if (!(cols as any[]).some((c) => c.COLUMN_NAME === 'is_active')) {
+    await conn.query('ALTER TABLE mediators ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER rekening_nama');
+    console.log('+ kolom mediators.is_active');
+  }
+}
 await conn.end();
 console.log(`Migrasi selesai: database ${env.DB_NAME} siap. Skema ditulis ke database/schema.sql`);

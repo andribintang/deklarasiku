@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
 import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.js';
 import { exec, one, parseJson, pool, q } from '../db.js';
+import { syncMediatorFromDoc } from './mediators.js';
 import {
   actionableSteps,
   approveAsLabels,
@@ -198,6 +199,7 @@ async function mediatorGuard(header: Record<string, any>, items: Record<string, 
   if (conflicts.length)
     throw new HttpError(409, `Ditemukan ${conflicts.length} nomor invoice ganda`, { code: 'DUPLICATE_INVOICE', conflicts });
   if (!strict) return;
+  if (!Number(med.is_active ?? 1)) throw new HttpError(400, `Mediator ${med.nama} sudah dinonaktifkan. Pilih mediator lain atau minta Kepala Bengkel / HO mengaktifkannya kembali.`, { code: 'MEDIATOR' });
   if (!med.ktp_url && !header.ktp_url) throw new HttpError(400, `Foto KTP/SIM mediator ${med.nama} belum diunggah`, { code: 'KTP', mediator_id: med.id });
   if (!header.ktp_url) header.ktp_url = med.ktp_url;
   if (String(header.payment_method || '').toUpperCase() === 'CASH') {
@@ -665,6 +667,7 @@ router.post(
     } finally {
       conn.release();
     }
+    if (submitNow && m.key === 'mediator') await syncMediatorFromDoc(header, header[m.numberField], user);
     let doc;
     if (submitNow) doc = await afterSubmit(m, id, user, null, plan);
     else {
@@ -791,6 +794,7 @@ router.put(
       conn.release();
     }
     if (plan) {
+      if (m.key === 'mediator') await syncMediatorFromDoc({ ...doc, ...header }, doc[m.numberField], user);
       await afterSubmit(m, doc.id, user, doc.status, plan, 'RESUBMIT', note || undefined);
       return res.json({ ok: true, mode, status: plan.status });
     }
@@ -832,6 +836,7 @@ router.post(
     const plan = submitPlan(m, !!doc.adh_approval_active, user);
     const status = plan.status;
     await setStatus(m, doc.id, { status, submitted_at: new Date(), revision_notes: null, parallel_approvals: '[]' });
+    if (m.key === 'mediator') await syncMediatorFromDoc(doc, doc[m.numberField], user);
     await afterSubmit(m, doc.id, user, 'DRAFT', plan);
     res.json({ ok: true, status });
   }),

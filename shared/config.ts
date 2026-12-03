@@ -463,7 +463,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     headerFields: [
       { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
       { name: 'tanggal', label: 'Tanggal Pengajuan', type: 'date', required: true, list: true },
-      { name: 'mediator_id', label: 'Nama Mediator', type: 'lookup', lookup: 'mediators', required: true, fill: { nama_mediator: 'nama', bank_name: 'rekening_bank', bank_account_no: 'rekening_nomor', bank_account_name: 'rekening_nama', ktp_url: 'ktp_url' } },
+      { name: 'mediator_id', label: 'Nama Mediator', type: 'lookup', lookup: 'mediators', required: true, fill: { nama_mediator: 'nama', bank_name: 'rekening_bank', bank_account_no: 'rekening_nomor', bank_account_name: 'rekening_nama', ktp_url: 'ktp_url' }, fillEditable: true },
       { name: 'nama_mediator', label: 'Nama Mediator', type: 'text', computed: true, list: true },
       { name: 'alamat_instansi', label: 'Alamat / Instansi', type: 'text', list: true, span: 2 },
       { name: 'nama_customer', label: 'Nama Customer', type: 'text' },
@@ -889,7 +889,7 @@ export const LOOKUPS: Record<
   master_items: { table: 'master_items', value: 'nama_item', label: 'nama_item', sub: 'kategori', where: "status = 'ACTIVE'", freeText: true },
   master_parts: { table: 'master_parts', value: 'part_number', label: 'part_number', sub: 'description', freeText: true },
   vendors: { table: 'vendors', value: 'id', label: 'name', sub: 'phone_number' },
-  mediators: { table: 'mediators', value: 'id', label: 'nama', sub: 'no_hp' },
+  mediators: { table: 'mediators', value: 'id', label: 'nama', sub: 'no_hp', where: 'is_active = 1' },
   incentive_categories: { table: 'incentive_categories', value: 'id', label: 'name' },
   alasan_cancel: { table: 'alasan_cancel', value: 'alasan', label: 'alasan', sub: 'keterangan', freeText: true },
 };

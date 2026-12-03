@@ -14,6 +14,7 @@ const ModulePage = lazy(() => import('./pages/ModulePage'));
 const DocFormPage = lazy(() => import('./pages/DocFormPage'));
 const PrintDoc = lazy(() => import('./pages/PrintDoc'));
 const MasterPage = lazy(() => import('./pages/MasterPage'));
+const MediatorPage = lazy(() => import('./pages/MediatorPage'));
 const Management = lazy(() => import('./pages/Management'));
 const Settings = lazy(() => import('./pages/Settings'));
 const TemplateWA = lazy(() => import('./pages/TemplateWA'));
@@ -104,7 +105,7 @@ export default function App() {
           <Route path="/expenses/categories" element={master('expense_categories')} />
           <Route path="/expenses/master-items" element={master('master_items')} />
           <Route path="/incentives/categories" element={master('incentive_categories')} />
-          <Route path="/incentives/mediators" element={master('mediators')} />
+          <Route path="/incentives/mediators" element={<Guard roles={MASTERS.mediators.readRoles}><MediatorPage /></Guard>} />
           <Route path="/reasons/cancel" element={<Guard roles={ROLES.filter((r) => r !== 'ADH' && r !== 'FINANCE_MANAGER')}><MasterPage masterKey="alasan_cancel" /></Guard>} />
           <Route path="/vendors" element={<Guard roles={ROLES.filter((r) => r !== 'ADH' && r !== 'FINANCE_MANAGER')}><MasterPage masterKey="vendors" /></Guard>} />
           <Route path="/spareparts/master" element={master('master_parts')} />

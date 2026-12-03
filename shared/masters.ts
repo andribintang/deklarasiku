@@ -1,5 +1,5 @@
 // Definisi master data (CRUD generik) dipakai backend & frontend.
-import { ADMIN_ROLES, MASTER_ROLES, ROLES, type Field, type Role } from './config.js';
+import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, ROLES, type Field, type Role } from './config.js';
 
 export interface MasterDef {
   key: string;
@@ -132,12 +132,13 @@ export const MASTERS: Record<string, MasterDef> = {
   },
   mediators: {
     key: 'mediators',
-    title: 'Master Mediator',
+    title: 'Data Mediator',
     path: '/incentives/mediators',
     table: 'mediators',
     readRoles: ALL,
     writeRoles: ALL,
-    deleteRoles: [...MASTER_ROLES, 'KABENG'],
+    // Nonaktifkan / hapus: Kepala Bengkel & role HO (hapus hanya bila belum punya pengajuan)
+    deleteRoles: [...HO_ROLES, 'KABENG'],
     branchScoped: true,
     orderBy: 'nama',
     fields: [
