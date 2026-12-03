@@ -7,6 +7,7 @@ import {
   actionableSteps,
   approveAsLabels,
   docStatusLabel,
+  historyStatusLabels,
   approverLabel,
   activeSteps,
   canActOnStep,
@@ -562,6 +563,7 @@ router.get(
        WHERE l.module = ? AND l.doc_id = ? ORDER BY l.id`,
       [m.key, doc.id],
     );
+    historyStatusLabels(m, doc, logs).forEach((label, i) => (logs[i].status_label = label));
     const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
     const step = findStep(m, doc.status);
     const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT'].includes(l.action)).at(-1);

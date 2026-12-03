@@ -506,6 +506,22 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     if (dirty && !confirm('Perubahan yang belum disimpan ke server akan tetap tersimpan sementara di browser ini. Keluar dari halaman?')) return;
     navigate(editId ? `${mod.path}?id=${editId}` : mod.path);
   };
+  /** Batal: buang isian form (termasuk simpanan sementara di browser) lalu kembali ke halaman sebelumnya. */
+  const cancelForm = () => {
+    if (dirty && !confirm('Batalkan pengajuan ini? Semua isian di form akan dihapus dan tidak bisa dikembalikan.')) return;
+    try {
+      localStorage.removeItem(storeKey);
+    } catch {
+      /* abaikan */
+    }
+    setDirty(false);
+    setRestored(false);
+    setHeader({});
+    setItems([]);
+    const canGoBack = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
+    if (canGoBack) navigate(-1);
+    else navigate(editId ? `${mod.path}?id=${editId}` : mod.path, { replace: true });
+  };
   const discardLocal = () => {
     if (!confirm('Buang isian yang dipulihkan dan mulai dari awal?')) return;
     try {
@@ -857,11 +873,16 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
 
   const actionButtons = (mobile = false) => (
     <>
-      {!mobile && (
-        <button type="button" onClick={leave} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
-          Batal
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={cancelForm}
+        disabled={!!busy}
+        title="Batal: kosongkan form & kembali ke halaman sebelumnya"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-red-800 dark:hover:bg-red-900/30 dark:hover:text-red-300"
+      >
+        <X className="h-4 w-4" />
+        <span className={mobile ? 'hidden sm:inline' : ''}>Batal</span>
+      </button>
       {!mod.noDraft && !liveEdit && (
         <button
           type="button"

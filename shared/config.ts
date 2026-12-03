@@ -44,7 +44,7 @@ export type Status = string;
 export const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Draft',
   WAITING_KABENG: 'Menunggu Kabeng',
-  WAITING_APPROVAL: 'Menunggu Approval (Paralel)',
+  WAITING_APPROVAL: 'Menunggu Approval',
   WAITING_ADH: 'Menunggu ADH',
   WAITING_HO: 'Menunggu HO',
   WAITING_SERVICE_MANAGER: 'Menunggu Service Manager',
@@ -623,19 +623,55 @@ export function waitingLabels(mod: ModuleDef, doc: DocLike): string[] {
   return out;
 }
 
-/** Gabung daftar nama: "A", "A & B", "A, B & C". */
-export const joinNames = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} & ${xs[xs.length - 1]}`);
+/** Gabung daftar nama: "A", "A dan B", "A, B dan C". */
+export const joinNames = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} dan ${xs[xs.length - 1]}`);
 
 /**
  * Label status untuk ditampilkan. Approval paralel dirinci per approver yang belum menyetujui,
- * mis. "Menunggu Approval Manajer Operasional & Manajer Finance".
+ * mis. "Menunggu Approval (Service Manager, Manajer Operasional dan Manajer Finance)".
  */
 export function docStatusLabel(mod: ModuleDef, doc: DocLike): string {
   if (doc.status === PARALLEL_STATUS) {
     const waiting = waitingLabels(mod, doc);
-    if (waiting.length) return `Menunggu Approval ${joinNames(waiting)}`;
+    if (waiting.length) return `Menunggu Approval (${joinNames(waiting)})`;
   }
   return STATUS_LABELS[doc.status] || doc.status;
+}
+
+type LogLike = { action: string; status_from?: string | null; status_to?: string | null; role?: string | null };
+
+/**
+ * Label status_to untuk setiap baris riwayat. Progres approval paralel diputar ulang dari riwayat,
+ * sehingga baris "Menunggu Approval" menampilkan approver yang BELUM menyetujui pada saat itu.
+ */
+export function historyStatusLabels(mod: ModuleDef, doc: DocLike, logs: LogLike[]): (string | null)[] {
+  const first = activeSteps(mod, !!Number(doc.adh_approval_active))[0]?.status;
+  let done = new Set<string>();
+  const approves: { tokens: string[] }[] = [];
+  return logs.map((l) => {
+    const from = l.status_from || '';
+    const to = l.status_to || '';
+    // Pengajuan (ulang) & rollback ke Kepala Bengkel mengosongkan progres paralel (sama seperti server)
+    if (l.action === 'SUBMIT' || l.action === 'RESUBMIT' || (l.action === 'ROLLBACK' && to === first)) done = new Set();
+    if (l.action === 'APPROVE') {
+      const step = findStep(mod, from);
+      if (step && from !== first) {
+        const own = step.parallel && l.role !== 'SUPER_ADMIN';
+        const tokens = own ? [`${step.status}:${l.role}`] : stepTokens(step);
+        tokens.forEach((t) => done.add(t));
+        approves.push({ tokens });
+      } else if (from === first) done = new Set();
+    } else if (l.action === 'ROLLBACK' && to === PARALLEL_STATUS && (from === PARALLEL_STATUS || from === 'FINISH')) {
+      for (let i = approves.length - 1; i >= 0; i--) {
+        if (approves[i].tokens.some((t) => done.has(t))) {
+          approves[i].tokens.forEach((t) => done.delete(t));
+          break;
+        }
+      }
+    }
+    if (!to) return null;
+    return docStatusLabel(mod, { ...doc, status: to, parallel_approvals: [...done] });
+  });
 }
 
 /** Apakah user dengan role & cabang ini wajib bertindak atas dokumen. */

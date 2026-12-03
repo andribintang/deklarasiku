@@ -131,7 +131,7 @@ const STATUS_COLORS: Record<string, string> = {
   FINISH: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
   REJECTED: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
 };
-/** `label`: status_label dari server, mis. "Menunggu Approval Manajer Operasional & Manajer Finance". */
+/** `label`: status_label dari server, mis. "Menunggu Approval (Manajer Operasional dan Manajer Finance)". */
 export function StatusBadge({ status, label }: { status: string; label?: string | null }) {
   const text = statusLabel(status, label);
   const long = text.length > 28;
