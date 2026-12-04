@@ -111,7 +111,8 @@ export default function PrintDoc() {
         ? []
         : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: (mod.autoSubmitApprove && lastSubmit && ROLE_LABELS[lastSubmit.role as keyof typeof ROLE_LABELS]) || 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
       // Modul tanpa tahap ADH: kolom "Mengetahui ADH" tetap dicetak kosong untuk tanda tangan basah
-      ...(mod.steps.some((s) => s.adhOnly) ? [] : [{ label: 'Mengetahui ADH', name: '', role: 'ADH', sig: undefined, at: undefined, note: '' }]),
+      // (kecuali modul yang memang tanpa ADH, mis. Cancel Invoice)
+      ...(mod.steps.some((s) => s.adhOnly) || mod.noAdhSignature ? [] : [{ label: 'Mengetahui ADH', name: '', role: 'ADH', sig: undefined, at: undefined, note: '' }]),
       // Semua form: kolom "Mengetahui ADH" selalu dicetak (meski approval ADH cabang tidak aktif, diberi keterangan)
       // Tahap pengaju yang tercatat otomatis (autoSubmitApprove) sudah diwakili kolom "Diajukan oleh"
       ...mod.steps.filter((_, i) => !(mod.autoSubmitApprove && i === 0)).map((s: any) => {
@@ -120,7 +121,7 @@ export default function PrintDoc() {
         const skipped = !steps.some((x: any) => x.status === s.status);
         return {
           // Fee Mediator: "Diajukan Kepala Bengkel" & "Mengetahui ADH"
-          label: s.status === 'WAITING_ADH' ? 'Mengetahui ADH' : mod.key === 'mediator' && s.status === 'WAITING_KABENG' ? 'Diajukan Kepala Bengkel' : `Disetujui ${s.label}`,
+          label: s.printLabel ? s.printLabel : s.status === 'WAITING_ADH' ? 'Mengetahui ADH' : mod.key === 'mediator' && s.status === 'WAITING_KABENG' ? 'Diajukan Kepala Bengkel' : `Disetujui ${s.label}`,
           name: l.map((x: any) => x.user_name).join(' & '),
           role: last ? ROLE_LABELS[last.role as keyof typeof ROLE_LABELS] : s.label,
           sig: last?.signature,

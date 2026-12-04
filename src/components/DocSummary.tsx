@@ -723,6 +723,7 @@ const ACTION_STYLE: Record<string, { icon: ReactNode; cls: string }> = {
   REVISION: { icon: <RotateCcw className="h-3.5 w-3.5" />, cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' },
   ROLLBACK: { icon: <Undo2 className="h-3.5 w-3.5" />, cls: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' },
   REPLACEMENT: { icon: <FileText className="h-3.5 w-3.5" />, cls: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' },
+  AUTO_FINISH: { icon: <Check className="h-3.5 w-3.5" />, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
 };
 
 export function HistoryTimeline({ logs, actionLabel }: { logs: any[]; actionLabel: Record<string, string> }) {

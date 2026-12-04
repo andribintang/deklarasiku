@@ -20,6 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
   ROLLBACK: 'Rollback status',
   DELETE: 'Menghapus',
   REPLACEMENT: 'Input invoice pengganti',
+  AUTO_FINISH: 'Selesai otomatis (alur approval diperbarui)',
 };
 
 /** Sorotan No. Invoice (Cancel Invoice): satu kolom, dipisah "&", tombol salin per nomor. */

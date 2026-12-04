@@ -66,6 +66,8 @@ export interface FlowStep {
   itemVerification?: boolean;
   /** Trigger WA saat langkah ini disetujui. */
   trigger?: string;
+  /** Judul kolom tanda tangan di cetakan (default: "Disetujui <label>"). */
+  printLabel?: string;
 }
 
 export type FieldType =
@@ -176,6 +178,8 @@ export interface ModuleDef {
   notifyRolesOnSubmit?: Role[];
   /** Role yang tidak boleh membuka modul */
   deniedRoles?: Role[];
+  /** Cetakan tidak memuat kolom tanda tangan "Mengetahui ADH" (modul tanpa tahap ADH). */
+  noAdhSignature?: boolean;
   /** Hitung ulang field otomatis */
   compute?: (header: Record<string, any>, items: Record<string, any>[]) => void;
   /**
@@ -570,10 +574,12 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     prefix: 'CIV',
     noDraft: true,
     deniedRoles: ['ADH', 'FINANCE_MANAGER'],
+    // Diajukan Admin Cabang → Kepala Bengkel (mengetahui) → disetujui Admin HO ATAU Service Manager (cukup salah satu).
+    // Tanpa tahap & kolom tanda tangan ADH.
+    noAdhSignature: true,
     steps: [
-      { status: 'WAITING_KABENG', label: 'Kepala Bengkel', roles: ['KABENG'], trigger: 'KABENG_APPROVE' },
-      { ...adh('ADH_APPROVE') },
-      { status: 'WAITING_HO', label: 'HO', roles: ['HO_ADMIN', 'KOORDINATOR_HO', 'SERVICE_MANAGER', 'MANAGER'] },
+      { status: 'WAITING_KABENG', label: 'Kepala Bengkel', roles: ['KABENG'], trigger: 'KABENG_APPROVE', printLabel: 'Mengetahui Kepala Bengkel' },
+      { status: 'WAITING_HO', label: 'Admin HO / Service Manager', roles: ['HO_ADMIN', 'SERVICE_MANAGER'] },
     ],
     triggers: { submit: 'ADMIN_REQUEST', finish: 'HO_DECISION' },
     totalField: 'amount',

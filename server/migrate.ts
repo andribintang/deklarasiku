@@ -66,6 +66,37 @@ for (const m of MODULE_LIST) {
   }
 }
 
+// Dokumen approval paralel yang semua tahapnya sudah disetujui tetapi masih "Menunggu Approval"
+// (mis. tahap dihapus dari alur: Cancel Invoice tanpa ADH, atau tahap ADH yang dinonaktifkan) → Selesai.
+// Dicatat di riwayat sebagai "Selesai otomatis". Aman dijalankan berulang.
+{
+  const { PARALLEL_STATUS, pendingSteps } = await import('../shared/config.js');
+  for (const m of MODULE_LIST) {
+    const [rows] = await conn.query(
+      `SELECT t.id, t.status, t.cabang_id, t.parallel_approvals, c.adh_approval_active FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id
+       WHERE t.status = ? AND t.deleted_at IS NULL`,
+      [PARALLEL_STATUS],
+    );
+    let n = 0;
+    for (const r of rows as any[]) {
+      let approvals: string[] = [];
+      try {
+        approvals = typeof r.parallel_approvals === 'string' ? JSON.parse(r.parallel_approvals) : r.parallel_approvals || [];
+      } catch {
+        approvals = [];
+      }
+      if (pendingSteps(m, { ...r, parallel_approvals: approvals }).length) continue;
+      await conn.query(`UPDATE ${m.table} SET status = 'FINISH', finished_at = NOW(), last_action_at = NOW() WHERE id = ? AND status = ?`, [r.id, PARALLEL_STATUS]);
+      await conn.query(
+        "INSERT INTO approval_logs (module, doc_id, action, status_from, status_to, user_name, role, notes) VALUES (?, ?, 'AUTO_FINISH', ?, 'FINISH', 'Sistem', NULL, ?)",
+        [m.key, r.id, PARALLEL_STATUS, 'Semua approver pada alur terbaru sudah menyetujui'],
+      );
+      n++;
+    }
+    if (n) console.log(`~ ${m.table}: ${n} dokumen selesai otomatis (semua tahap alur terbaru sudah disetujui)`);
+  }
+}
+
 // Hitung ulang total dokumen yang punya item tidak disetujui (dulu Kegiatan Servis tetap menghitungnya).
 // Hanya field hasil hitungan yang berubah yang ditulis ulang. Aman dijalankan berulang.
 for (const m of MODULE_LIST) {
