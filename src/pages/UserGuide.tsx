@@ -26,7 +26,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { MODULES, type ModuleKey } from '../../shared/config';
+import { MODULES, ROLE_LABELS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { Button, PageHeader, StatusBadge } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -297,7 +297,7 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       </>,
       'Invoice pengganti harus nomor baru: bukan invoice yang dibatalkan dan belum dipakai sebagai pengganti di pengajuan lain.',
     ],
-    print: 'Tombol Cetak di detail dokumen membuka formulir resmi dengan tanda tangan digital.',
+    print: 'Tombol Cetak di detail dokumen membuka formulir resmi dengan 3 kolom tanda tangan: Diajukan oleh, Mengetahui Kepala Bengkel, dan Disetujui Admin HO / Service Manager.',
   },
 };
 
@@ -539,7 +539,12 @@ function ModuleTab({ k, canCreate }: { k: ModuleKey; canCreate: boolean }) {
           <Chip tone="green">Selesai</Chip>
         </div>
         <p className="mt-1.5 text-xs text-slate-500">
-          {m.autoSubmitApprove ? (
+          {rest.length === 1 && !rest[0].parallel && !m.autoSubmitApprove ? (
+            <>
+              Kepala Bengkel mengetahui lebih dulu, lalu cukup <b>salah satu</b> dari {rest[0].roles.map((r) => ROLE_LABELS[r]).join(' atau ')} yang menyetujui
+              agar dokumen Selesai.{m.noAdhSignature ? ' Tidak ada approval maupun tanda tangan ADH.' : ''}
+            </>
+          ) : m.autoSubmitApprove ? (
             <>Tanpa pemeriksaan Kepala Bengkel: setelah diajukan, approver di kotak putus-putus menyetujui bersamaan; dokumen Selesai setelah semuanya menyetujui.</>
           ) : (
             <>
