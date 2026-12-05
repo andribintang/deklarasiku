@@ -1,3 +1,4 @@
+import NotificationPopups from './NotificationPopups';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -152,7 +153,7 @@ const MENU: { group: string; items: MenuItem[] }[] = [
 ];
 
 function useBadges() {
-  const [b, setB] = useState<{ modules: Record<string, number>; total: number; notifications: number; pending_users?: number }>({ modules: {}, total: 0, notifications: 0 });
+  const [b, setB] = useState<{ modules: Record<string, number>; total: number; notifications: number; last_notification_id?: number; pending_users?: number }>({ modules: {}, total: 0, notifications: 0 });
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -538,6 +539,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
         <Announcements />
+        <NotificationPopups userId={user.id} lastId={badges.last_notification_id} impersonating={!!user.impersonated_by} onNew={refreshBadges} />
         {pendingUsers > 0 && !onPendingList && (
           <div className="no-print flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-200 sm:px-5">
             <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-400 text-amber-950">

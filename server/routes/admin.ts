@@ -8,6 +8,7 @@ import { exec, getSetting, one, parseJson, pool, q, setSetting } from '../db.js'
 import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
 import { META_DEFAULT } from '../meta.js';
+import { getVapid, notifyUsers } from '../push.js';
 import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
 
 export const router = Router();
@@ -162,7 +163,65 @@ router.get(
   '/notifications',
   requireAuth(),
   ah(async (req, res) => {
+    // ?since=<id>: hanya notifikasi baru setelah id itu (untuk popup + suara), paling lama dulu
+    const since = Number(req.query.since);
+    if (Number.isFinite(since) && since >= 0 && req.query.since !== undefined)
+      return res.json(await q('SELECT * FROM notifications WHERE user_id = ? AND id > ? ORDER BY id ASC LIMIT 10', [req.user!.id, since]));
     res.json(await q('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50', [req.user!.id]));
+  }),
+);
+
+// ------------------------------------------------------------ Web Push (notifikasi saat aplikasi tertutup)
+router.get(
+  '/push/key',
+  requireAuth(),
+  ah(async (_req, res) => {
+    res.json({ publicKey: (await getVapid()).publicKey });
+  }),
+);
+router.post(
+  '/push/subscribe',
+  requireAuth(),
+  ah(async (req, res) => {
+    // Saat impersonasi jangan daftarkan perangkat admin sebagai perangkat user yang ditiru
+    if (req.user!.impersonated_by) throw new HttpError(400, 'Tidak bisa mengaktifkan notifikasi saat sedang login sebagai user lain');
+    const endpoint = String(req.body?.endpoint || '');
+    const p256dh = String(req.body?.keys?.p256dh || '');
+    const auth = String(req.body?.keys?.auth || '');
+    if (!/^https:\/\//.test(endpoint) || endpoint.length > 700 || !p256dh || !auth || p256dh.length > 255 || auth.length > 255)
+      throw new HttpError(400, 'Data langganan notifikasi tidak valid');
+    const hash = crypto.createHash('sha256').update(endpoint).digest('hex');
+    const ua = String(req.headers['user-agent'] || '').slice(0, 255);
+    await exec(
+      `INSERT INTO push_subscriptions (user_id, endpoint, endpoint_hash, p256dh, auth, user_agent) VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), p256dh = VALUES(p256dh), auth = VALUES(auth), user_agent = VALUES(user_agent)`,
+      [req.user!.id, endpoint, hash, p256dh, auth, ua],
+    );
+    // Batas wajar per user (mis. ganti HP berkali-kali): simpan 10 perangkat terbaru
+    await exec(
+      `DELETE FROM push_subscriptions WHERE user_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 10) t)`,
+      [req.user!.id, req.user!.id],
+    );
+    res.json({ ok: true });
+  }),
+);
+router.post(
+  '/push/unsubscribe',
+  requireAuth(),
+  ah(async (req, res) => {
+    const endpoint = String(req.body?.endpoint || '');
+    const owners = [req.user!.id, req.user!.impersonated_by || req.user!.id];
+    if (endpoint)
+      await exec('DELETE FROM push_subscriptions WHERE endpoint_hash = ? AND user_id IN (?, ?)', [crypto.createHash('sha256').update(endpoint).digest('hex'), ...owners]);
+    res.json({ ok: true });
+  }),
+);
+router.post(
+  '/push/test',
+  requireAuth(),
+  ah(async (req, res) => {
+    await notifyUsers([{ userId: req.user!.id, title: 'Tes notifikasi', message: 'Notifikasi di perangkat ini sudah aktif. Anda akan diberi tahu setiap ada approval baru.', link: '/profile' }]);
+    res.json({ ok: true });
   }),
 );
 router.post(

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken } from '../auth.js';
 import { exec, one, q } from '../db.js';
+import { notifyUsers } from '../push.js';
 import { ADMIN_ROLES, isBranchRole } from '../../shared/config.js';
 
 export const router = Router();
@@ -66,8 +67,7 @@ async function notifyPendingRegistration(userId: number) {
   if (!u) return;
   const admins = await q<any>("SELECT id FROM users WHERE role = 'SUPER_ADMIN' AND is_active = 1");
   const msg = `${u.display_name} (${u.email})${u.cabang_name ? ` dari cabang ${u.cabang_name}` : ''} mendaftar dan menunggu persetujuan Anda.`;
-  for (const a of admins)
-    await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [a.id, 'Pendaftar baru menunggu persetujuan', msg, '/management?tab=users&status=pending']);
+  await notifyUsers(admins.map((a) => ({ userId: a.id, title: 'Pendaftar baru menunggu persetujuan', message: msg, link: '/management?tab=users&status=pending' })));
 }
 
 router.get(
