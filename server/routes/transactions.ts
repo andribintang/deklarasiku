@@ -32,7 +32,7 @@ import {
   type ModuleDef,
   type ModuleKey,
 } from '../../shared/config.js';
-import { sendTrigger } from '../wa.js';
+import { replyHint, sendTrigger } from '../wa.js';
 
 export const router = Router();
 router.use(requireAuth());
@@ -264,15 +264,25 @@ async function afterSubmit(
   }
   const doc = await loadDoc(m, docId);
   const data = notifyData(m, doc, user);
-  await sendTrigger(m.triggers.submit, data, { ...notifyOpts(m, doc), extraRoles: m.notifyRolesOnSubmit });
-  // Tahap Kabeng terlewati: beri tahu approver berikutnya lewat trigger persetujuan Kabeng
   const kabStep = findStep(m, plan.first);
+  const no = String(doc[m.numberField] || '');
+  // Petunjuk balas WA hanya untuk penerima yang memang approver tahap berikutnya
+  const submitHint =
+    !plan.autoKabeng || m.autoSubmitApprove
+      ? replyHint(no, !plan.autoKabeng && !!kabStep?.itemVerification && !!m.itemsTable)
+      : undefined;
+  await sendTrigger(m.triggers.submit, data, { ...notifyOpts(m, doc), extraRoles: m.notifyRolesOnSubmit, replyHint: submitHint });
+  // Tahap Kabeng terlewati: beri tahu approver berikutnya lewat trigger persetujuan Kabeng
   if (plan.autoKabeng && kabStep?.trigger)
-    await sendTrigger(kabStep.trigger, data, { ...notifyOpts(m, doc), roles: parallelApproverRoles(m, !!doc.adh_approval_active) });
+    await sendTrigger(kabStep.trigger, data, {
+      ...notifyOpts(m, doc),
+      roles: parallelApproverRoles(m, !!doc.adh_approval_active),
+      replyHint: replyHint(no),
+    });
   return doc;
 }
 
-async function loadDoc(m: ModuleDef, id: number) {
+export async function loadDoc(m: ModuleDef, id: number) {
   const doc = await one<any>(
     `SELECT t.*, c.name AS cabang_name, c.code AS cabang_code, c.adh_approval_active
      FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id WHERE t.id = ? AND t.deleted_at IS NULL`,
@@ -843,15 +853,21 @@ router.post(
 );
 
 // ------------------------------------------------------------------ approve
-router.post(
-  '/:module/:id/approve',
-  ah(async (req, res) => {
-    const m = getModule(req.params.module);
-    const user = req.user!;
-    const doc = await loadDoc(m, Number(req.params.id));
-    const acts = actionableSteps(m, doc, user, { allowSuperAdmin: true });
+/**
+ * Setujui dokumen sebagai `user` (dipakai tombol Setujui di aplikasi dan balasan WhatsApp).
+ * Mengembalikan status baru dan daftar approver yang masih ditunggu.
+ */
+export async function approveDoc(
+  m: ModuleDef,
+  doc: any,
+  user: AuthUser,
+  opts: { notes?: string; itemApprovals?: Record<string, boolean>; allowSuperAdmin?: boolean } = {},
+): Promise<{ status: string; waiting: string[] }> {
+  const allowSuperAdmin = opts.allowSuperAdmin ?? true;
+  {
+    const acts = actionableSteps(m, doc, user, { allowSuperAdmin });
     if (!acts.length) throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
-    const notes: string | undefined = req.body?.notes;
+    const notes = opts.notes;
     const adhActive = !!doc.adh_approval_active;
 
     // Tahap paralel setelah Kabeng: siapa pun yang berwenang boleh menyetujui lebih dulu / bersamaan
@@ -867,7 +883,7 @@ router.post(
         const cur = rows[0];
         const curApprovals = parseJson<string[]>(cur?.parallel_approvals, []);
         const fresh = { ...doc, status: cur?.status, parallel_approvals: curApprovals };
-        const now = actionableSteps(m, fresh, user, { allowSuperAdmin: true });
+        const now = actionableSteps(m, fresh, user, { allowSuperAdmin });
         if (cur?.status !== PARALLEL_STATUS || !now.length) throw new HttpError(409, 'Dokumen sudah diproses approver lain, silakan muat ulang');
         acts.splice(0, acts.length, ...now);
         const done = new Set<string>(curApprovals);
@@ -896,12 +912,12 @@ router.post(
         const fresh = await loadDoc(m, doc.id);
         await sendTrigger(m.triggers.finish, notifyData(m, fresh, user, notes), notifyOpts(m, fresh));
       }
-      return res.json({ ok: true, status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) });
+      return { status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) };
     }
 
     // Tahap Kepala Bengkel (berjenjang)
     const step = acts[0];
-    const itemApprovals: Record<string, boolean> | undefined = req.body?.item_approvals;
+    const itemApprovals = opts.itemApprovals;
     if (step.itemVerification && m.itemsTable) {
       // Kepala Bengkel wajib memutuskan setiap item: dicentang (true) atau dihapus dari pengajuan (false).
       // Item yang dihapus tetap tersimpan sebagai riwayat (is_approved = 0) dan tidak dihitung ke total.
@@ -939,22 +955,39 @@ router.post(
     if (to === 'FINISH') await sendTrigger(m.triggers.finish, data, notifyOpts(m, fresh));
     else if (step.trigger && step.status === first?.status)
       // Semua approver paralel diberi tahu sekaligus
-      await sendTrigger(step.trigger, data, { ...notifyOpts(m, fresh), roles: approverRoles(remaining) });
-    res.json({ ok: true, status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) });
+      await sendTrigger(step.trigger, data, {
+        ...notifyOpts(m, fresh),
+        roles: approverRoles(remaining),
+        replyHint: replyHint(String(fresh[m.numberField] || '')),
+      });
+    return { status: to, waiting: to === 'FINISH' ? [] : waitingLabels(m, { ...doc, status: to, parallel_approvals: approvals }) };
+  }
+}
+
+router.post(
+  '/:module/:id/approve',
+  ah(async (req, res) => {
+    const m = getModule(req.params.module);
+    const doc = await loadDoc(m, Number(req.params.id));
+    const r = await approveDoc(m, doc, req.user!, { notes: req.body?.notes, itemApprovals: req.body?.item_approvals });
+    res.json({ ok: true, ...r });
   }),
 );
 
 // ------------------------------------------------------------------ reject / revision
-for (const action of ['reject', 'revision'] as const) {
-  router.post(
-    `/:module/:id/${action}`,
-    ah(async (req, res) => {
-      const m = getModule(req.params.module);
-      const user = req.user!;
-      const doc = await loadDoc(m, Number(req.params.id));
-      if (!canActOnStep(m, doc, user, { allowSuperAdmin: true }))
+/** Tolak / minta revisi dokumen (aplikasi dan balasan WhatsApp). */
+export async function rejectDoc(
+  m: ModuleDef,
+  doc: any,
+  user: AuthUser,
+  action: 'reject' | 'revision',
+  rawNotes: unknown,
+  opts: { allowSuperAdmin?: boolean; logNotes?: string } = {},
+) {
+  {
+      if (!canActOnStep(m, doc, user, { allowSuperAdmin: opts.allowSuperAdmin ?? true }))
         throw new HttpError(403, 'Dokumen ini tidak menunggu persetujuan Anda');
-      const notes = String(req.body?.notes || '').trim();
+      const notes = String(rawNotes || '').trim();
       if (!notes) throw new HttpError(400, action === 'reject' ? 'Alasan penolakan wajib diisi' : 'Catatan revisi wajib diisi');
       if (action === 'revision' && m.noDraft) throw new HttpError(400, 'Modul ini tidak mendukung revisi, gunakan Tolak');
       const to = action === 'reject' ? 'REJECTED' : 'DRAFT';
@@ -963,10 +996,21 @@ for (const action of ['reject', 'revision'] as const) {
         status: to,
         ...(action === 'reject' ? { rejection_reason: notes } : { revision_notes: notes }),
       });
-      await log(m, doc.id, user, action === 'reject' ? 'REJECT' : 'REVISION', doc.status, to, notes);
+      await log(m, doc.id, user, action === 'reject' ? 'REJECT' : 'REVISION', doc.status, to, opts.logNotes || notes);
       const fresh = await loadDoc(m, doc.id);
       await sendTrigger(action === 'reject' ? 'REQUEST_REJECT' : 'REQUEST_REVISION', notifyData(m, fresh, user, notes), notifyOpts(m, fresh));
-      res.json({ ok: true, status: to });
+      return { status: to };
+  }
+}
+
+for (const action of ['reject', 'revision'] as const) {
+  router.post(
+    `/:module/:id/${action}`,
+    ah(async (req, res) => {
+      const m = getModule(req.params.module);
+      const doc = await loadDoc(m, Number(req.params.id));
+      const r = await rejectDoc(m, doc, req.user!, action, req.body?.notes);
+      res.json({ ok: true, ...r });
     }),
   );
 }

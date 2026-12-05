@@ -49,6 +49,16 @@ export default function Settings() {
           <div><label className="label">Jeda Kirim (detik)</label><input type="number" min={1} className="input" value={wa.sendDelaySeconds ?? 5} onChange={(e) => setWa({ ...wa, sendDelaySeconds: Number(e.target.value) })} /></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!wa.isEnabled} onChange={(e) => setWa({ ...wa, isEnabled: e.target.checked })} /> Aktifkan pengiriman WA otomatis</label>
         </div>
+        <div className="mt-4 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={!!wa.replyApproval} onChange={(e) => setWa({ ...wa, replyApproval: e.target.checked })} /> Approval lewat balasan WA</label>
+          <p className="mt-1 text-xs text-slate-500">Approver cukup membalas <b>SETUJU &lt;nomor&gt;</b> atau <b>TOLAK &lt;nomor&gt; alasan</b>. Nomor pengirim harus sama dengan No. HP di profil user yang sedang ditunggu approval-nya. Ceklis item Kepala Bengkel tetap di aplikasi.</p>
+          <label className="label mt-3">URL Webhook (isi di dashboard Fonnte &gt; Device &gt; Edit &gt; Webhook)</label>
+          <div className="flex gap-2">
+            <input readOnly className="input font-mono text-xs" value={wa.webhookUrl || ''} onFocus={(e) => e.target.select()} />
+            <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(wa.webhookUrl || ''); toast.success('URL disalin'); } catch { toast.error('Gagal menyalin, salin manual'); } }}>Salin</Button>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">URL ini rahasia. Bila bocor, klik <button type="button" className="underline" onClick={() => run('r', () => api.post('/settings/whatsapp', { ...wa, regenerateSecret: true }))}>buat URL baru</button> lalu perbarui di Fonnte.</p>
+        </div>
         <div className="mt-4 flex gap-2">
           <Button loading={busy === 'w'} onClick={() => run('w', () => api.post('/settings/whatsapp', wa))}>Simpan</Button>
           <Button variant="secondary" loading={busy === 'k'} onClick={async () => { setBusy('k'); try { const r = await api.post('/settings/whatsapp/check', { token: wa.token }); setCheck(r.data); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); } }}>Cek Koneksi Perangkat</Button>

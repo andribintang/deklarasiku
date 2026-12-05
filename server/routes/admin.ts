@@ -9,7 +9,7 @@ import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
 import { META_DEFAULT } from '../meta.js';
 import { getVapid, notifyUsers } from '../push.js';
-import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT } from '../wa.js';
+import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT, webhookUrl } from '../wa.js';
 
 export const router = Router();
 
@@ -397,20 +397,25 @@ settings.post(
 settings.get(
   '/whatsapp',
   ah(async (_req, res) => {
-    const s = await getSetting('whatsapp', WA_DEFAULT);
+    const s = { ...WA_DEFAULT, ...(await getSetting('whatsapp', WA_DEFAULT)) };
+    const { webhookSecret } = await getWASettings();
     const stats = await q("SELECT status, COUNT(*) AS n FROM wa_queue GROUP BY status");
-    res.json({ ...s, envTokenSet: !!env.FONNTE_TOKEN, queue: stats });
+    res.json({ ...s, webhookSecret, webhookUrl: webhookUrl(webhookSecret), envTokenSet: !!env.FONNTE_TOKEN, queue: stats });
   }),
 );
 settings.post(
   '/whatsapp',
   ah(async (req, res) => {
-    const { token, isEnabled, superPhoneNumber, sendDelaySeconds } = req.body || {};
+    const { token, isEnabled, superPhoneNumber, sendDelaySeconds, replyApproval, regenerateSecret } = req.body || {};
+    const cur = await getWASettings();
     await setSetting('whatsapp', {
       token: String(token || '').trim(),
       isEnabled: !!isEnabled,
       superPhoneNumber: normalizePhone(superPhoneNumber),
       sendDelaySeconds: Math.max(1, Number(sendDelaySeconds) || 5),
+      replyApproval: !!replyApproval,
+      // Ganti kode rahasia bila URL webhook bocor (URL di dashboard Fonnte harus diperbarui)
+      webhookSecret: regenerateSecret ? crypto.randomBytes(18).toString('hex') : cur.webhookSecret,
     });
     res.json({ ok: true });
   }),
