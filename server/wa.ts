@@ -1,5 +1,6 @@
 // Notifikasi WhatsApp via Fonnte: template, routing penerima, dan antrean dengan jeda kirim.
-import { exec, getSetting, one, parseJson, q } from './db.js';
+import crypto from 'node:crypto';
+import { exec, getSetting, one, parseJson, q, setSetting } from './db.js';
 import { notifyUsers } from './push.js';
 import { env } from './env.js';
 import { normalizePhone } from './auth.js';
@@ -10,13 +11,39 @@ export interface WASettings {
   isEnabled: boolean;
   superPhoneNumber: string;
   sendDelaySeconds: number;
+  /** Approver boleh menyetujui/menolak dengan membalas WA (webhook pesan masuk Fonnte). */
+  replyApproval: boolean;
+  /** Kode rahasia di URL webhook, dibuat otomatis. */
+  webhookSecret: string;
 }
-export const WA_DEFAULT: WASettings = { token: '', isEnabled: false, superPhoneNumber: '', sendDelaySeconds: 5 };
+export const WA_DEFAULT: WASettings = {
+  token: '',
+  isEnabled: false,
+  superPhoneNumber: '',
+  sendDelaySeconds: 5,
+  replyApproval: false,
+  webhookSecret: '',
+};
 
 export async function getWASettings(): Promise<WASettings> {
-  const s = await getSetting<WASettings>('whatsapp', WA_DEFAULT);
+  const s = { ...WA_DEFAULT, ...(await getSetting<Partial<WASettings>>('whatsapp', WA_DEFAULT)) };
+  if (!s.webhookSecret) {
+    // Kode rahasia webhook dibuat sekali lalu disimpan
+    s.webhookSecret = crypto.randomBytes(18).toString('hex');
+    await setSetting('whatsapp', s);
+  }
   if (!s.token && env.FONNTE_TOKEN) s.token = env.FONNTE_TOKEN;
   return s;
+}
+
+/** URL webhook pesan masuk yang diisi di dashboard Fonnte. */
+export const webhookUrl = (secret: string) => `${env.APP_URL}/api/wa-webhook/${secret}`;
+
+/** Petunjuk balasan WA untuk approver (hanya dikirim bila fitur approval via balasan WA aktif). */
+export function replyHint(no: string, appOnly = false) {
+  if (appOnly)
+    return `\n\n_Ceklis item wajib dilakukan di aplikasi. Untuk menolak, balas:_\n*TOLAK ${no} alasan*`;
+  return `\n\n_Approval cepat, balas pesan ini:_\n*SETUJU ${no}* untuk menyetujui\n*TOLAK ${no} alasan* untuk menolak`;
 }
 
 interface Tpl {
@@ -201,6 +228,8 @@ export async function sendTrigger(
     extraRoles?: Role[];
     /** Role penerima tambahan (WA + in-app), mis. semua approver paralel setelah Kabeng menyetujui */
     roles?: Role[];
+    /** Petunjuk balasan WA (lihat replyHint), hanya ditambahkan ke pesan WA bila fitur aktif */
+    replyHint?: string;
   },
 ) {
   try {
@@ -225,7 +254,8 @@ export async function sendTrigger(
     }
     const short = message.split('\n').slice(0, 6).join('\n');
     await notifyUsers(inApp.map((userId) => ({ userId, title: opts.title || tpl.name, message: short, link: opts.link || null })));
-    if (settings.isEnabled) for (const p of phones) await enqueueWA(p, message, trigger);
+    const waMessage = settings.replyApproval && opts.replyHint ? message + opts.replyHint : message;
+    if (settings.isEnabled) for (const p of phones) await enqueueWA(p, waMessage, trigger);
   } catch (e) {
     console.error('[WA] gagal memproses trigger', trigger, e);
   }

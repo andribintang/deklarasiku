@@ -11,6 +11,7 @@ import { router as mastersRouter } from './routes/masters.js';
 import { router as mediatorsRouter } from './routes/mediators.js';
 import { router as txRouter } from './routes/transactions.js';
 import { router as reportsRouter } from './routes/reports.js';
+import { router as waWebhookRouter } from './routes/waWebhook.js';
 import { startWAWorker } from './wa.js';
 
 const app = express();
@@ -19,6 +20,7 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 
 app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR), { maxAge: '7d' }));
+app.use('/api/wa-webhook', waWebhookRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/master', mastersRouter);
 app.use('/api/mediators', mediatorsRouter);
