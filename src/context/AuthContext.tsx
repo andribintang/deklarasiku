@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, TOKEN_KEY } from '../lib/api';
+import { pushLogout } from '../lib/notify';
 import type { Role } from '../../shared/config';
 
 export interface User {
@@ -90,7 +91,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const r = await api.post('/auth/register', data);
       await setSession(r.data.token);
     },
-    logout() {
+    async logout() {
+      await pushLogout();
       localStorage.removeItem(TOKEN_KEY);
       writeOffer(false);
       setUser(null);

@@ -1,5 +1,6 @@
 // Notifikasi WhatsApp via Fonnte: template, routing penerima, dan antrean dengan jeda kirim.
 import { exec, getSetting, one, parseJson, q } from './db.js';
+import { notifyUsers } from './push.js';
 import { env } from './env.js';
 import { normalizePhone } from './auth.js';
 import { HO_ROLES, isBranchRole, type Role, type TriggerEvent } from '../shared/config.js';
@@ -210,27 +211,20 @@ export async function sendTrigger(
     const message = renderTemplate(tpl.content, { link: `${env.APP_URL}${opts.link || ''}`, ...data });
     const settings = await getWASettings();
     const phones = new Set<string>();
+    const inApp: number[] = [];
     // Role tambahan (mis. Manager/HO/Super Admin): hanya notifikasi in-app, WA tetap mengikuti template
     const seen = new Set(recipients.map((r) => r.id));
     for (const r of opts.extraRoles?.length ? await resolveRecipients(opts.extraRoles, opts.cabangId) : []) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
-      await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [
-        r.id,
-        opts.title || tpl.name,
-        message.split('\n').slice(0, 6).join('\n'),
-        opts.link || null,
-      ]);
+      inApp.push(r.id);
     }
     for (const r of recipients) {
-      await exec('INSERT INTO notifications (user_id, title, message, link) VALUES (?, ?, ?, ?)', [
-        r.id,
-        opts.title || tpl.name,
-        message.split('\n').slice(0, 6).join('\n'),
-        opts.link || null,
-      ]);
+      inApp.push(r.id);
       if (r.phone) phones.add(r.phone);
     }
+    const short = message.split('\n').slice(0, 6).join('\n');
+    await notifyUsers(inApp.map((userId) => ({ userId, title: opts.title || tpl.name, message: short, link: opts.link || null })));
     if (settings.isEnabled) for (const p of phones) await enqueueWA(p, message, trigger);
   } catch (e) {
     console.error('[WA] gagal memproses trigger', trigger, e);

@@ -4,6 +4,7 @@ import { api, errMsg } from '../lib/api';
 import { ADMIN_ROLES, isBranchRole, ROLE_LABELS } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
+import NotificationSettings from '../components/NotificationSettings';
 
 export default function Profile() {
   const { user, refresh } = useAuth();
@@ -54,6 +55,7 @@ export default function Profile() {
         </div>
         <div className="sm:col-span-2"><Button loading={busy === 'p'} onClick={saveProfile}>Simpan Profil</Button></div>
       </div>
+      <NotificationSettings />
       <div className="card p-5">
         <h3 className="mb-1 font-semibold">Tanda Tangan Digital</h3>
         <p className="mb-3 text-xs text-slate-500">Tanda tangani langsung di papan di bawah menggunakan jari atau mouse.</p>

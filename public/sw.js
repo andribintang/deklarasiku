@@ -2,7 +2,7 @@
 // - Halaman (navigasi): network-first, fallback ke index.html terakhir (app shell) saat offline.
 // - Aset build (/assets/*, ikon): cache-first (nama file sudah ber-hash).
 // - API & upload TIDAK pernah di-cache: data approval harus selalu terbaru.
-const VERSION = 'bm-v1';
+const VERSION = 'bm-v2';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 
@@ -55,4 +55,51 @@ self.addEventListener('fetch', (e) => {
       ),
     );
   }
+});
+
+// ----------------------------------------------------------------- Web Push
+// Notifikasi approval saat aplikasi tertutup / HP terkunci. Kalau aplikasi sedang terbuka
+// dan dilihat user, cukup beri tahu halaman (popup + suara di dalam aplikasi) agar tidak dobel.
+// Di iPhone/Safari notifikasi selalu ditampilkan (Safari mewajibkan setiap push terlihat).
+const IS_APPLE = /iphone|ipad|ipod|macintosh/i.test(self.navigator.userAgent) && !/chrome|crios|android/i.test(self.navigator.userAgent);
+
+self.addEventListener('push', (e) => {
+  let d = {};
+  try {
+    d = e.data ? e.data.json() : {};
+  } catch {
+    d = { title: 'Notifikasi', body: e.data ? e.data.text() : '' };
+  }
+  const title = d.title || 'System Approval';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const visible = list.filter((c) => c.visibilityState === 'visible');
+      list.forEach((c) => c.postMessage({ type: 'bm-push', data: d }));
+      if (visible.length && !IS_APPLE) return;
+      return self.registration.showNotification(title, {
+        body: d.body || '',
+        icon: '/icons/icon-192.png',
+        tag: d.tag || undefined,
+        renotify: !!d.tag,
+        vibrate: [120, 60, 120],
+        data: { link: d.link || '/' },
+      });
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const link = (e.notification.data && e.notification.data.link) || '/';
+  const target = new URL(link, self.location.origin).href;
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const c = list.find((x) => new URL(x.url).origin === self.location.origin);
+      if (c) {
+        c.postMessage({ type: 'bm-open', link });
+        return c.focus();
+      }
+      return self.clients.openWindow(target);
+    }),
+  );
 });

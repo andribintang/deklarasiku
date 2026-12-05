@@ -208,6 +208,20 @@ CREATE TABLE IF NOT EXISTS notifications (
   INDEX idx_notif_user (user_id, is_read)
 ) ${T};
 
+-- Langganan Web Push per perangkat (browser/HP) per user
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  endpoint VARCHAR(700) NOT NULL,
+  endpoint_hash CHAR(64) NOT NULL,
+  p256dh VARCHAR(255) NOT NULL,
+  auth VARCHAR(255) NOT NULL,
+  user_agent VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_push_endpoint (endpoint_hash),
+  INDEX idx_push_user (user_id)
+) ${T};
+
 CREATE TABLE IF NOT EXISTS approval_logs (
   id INT AUTO_INCREMENT PRIMARY KEY,
   module VARCHAR(40) NOT NULL,
