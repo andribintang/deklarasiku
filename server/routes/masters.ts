@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { ah, branchScope, HttpError, normalizePhone, requireAuth } from '../auth.js';
 import { exec, one, q } from '../db.js';
 import { isBranchRole, LOOKUPS, MODULES, type LookupKey } from '../../shared/config.js';
-import { MASTERS } from '../../shared/masters.js';
+import { MASTERS, normPartNumber } from '../../shared/masters.js';
 import { assertMediatorDeletable, logMediatorChanges } from './mediators.js';
 
 export const router = Router();
@@ -26,6 +26,27 @@ router.get(
   }),
 );
 
+/** Spare part di master dengan Part Number sama (abaikan huruf besar/kecil & spasi) */
+async function findPart(partNumber: unknown, exceptId?: number) {
+  const pn = normPartNumber(partNumber);
+  if (!pn) return null;
+  return one<any>(
+    "SELECT id, part_number, description, het, cost FROM master_parts WHERE UPPER(REPLACE(part_number, ' ', '')) = ? AND id <> ? LIMIT 1",
+    [pn, exceptId || 0],
+  );
+}
+const partDupError = (p: any) =>
+  new HttpError(409, `Part Number ${p.part_number} sudah ada di sistem${p.description ? ` (${p.description})` : ''}`, { existing: p });
+
+/** Cek Part Number sebelum menambah item spare part baru dari form */
+router.get(
+  '/_parts/check',
+  ah(async (req, res) => {
+    const existing = await findPart(req.query.part_number);
+    res.json({ exists: !!existing, existing });
+  }),
+);
+
 function getMaster(key: string, req: any, mode: 'read' | 'write' | 'delete') {
   const def = MASTERS[key];
   if (!def) throw new HttpError(404, 'Master tidak dikenal');
@@ -45,6 +66,7 @@ function body(def: (typeof MASTERS)[string], b: any, user: any) {
       else if (['money', 'number', 'percent'].includes(f.type)) v = Number(v) || 0;
       else if (f.type === 'phone') v = normalizePhone(v);
       else if (f.name === 'cabang_id') v = Number(v) || null;
+      else if (def.table === 'master_parts' && f.name === 'part_number') v = normPartNumber(v) || null;
       else {
         v = String(v).trim();
         if (f.uppercase) v = v.toUpperCase();
@@ -114,6 +136,24 @@ router.post(
     // Terjemahkan cabang semua baris dulu, supaya impor gagal utuh sebelum ada yang tersimpan
     if (def.fields.some((f) => f.name === 'cabang_id'))
       for (const [i, b] of rows.entries()) if (b && 'cabang_id' in b) b.cabang_id = await resolveCabang(b.cabang_id, rows.length > 1 ? i + 2 : undefined);
+    const isPart = def.table === 'master_parts';
+    if (isPart) {
+      // Tolak seluruh kiriman sebelum ada yang tersimpan bila ada Part Number ganda (di DB atau di kiriman ini)
+      const seen = new Map<string, number>();
+      for (const [i, b] of rows.entries()) {
+        const pn = normPartNumber(b?.part_number);
+        if (!pn) continue;
+        const at = rows.length > 1 ? ` (baris ${i + 2})` : '';
+        if (seen.has(pn)) throw new HttpError(409, `Part Number ${pn} ganda di data yang dikirim${at}`);
+        seen.set(pn, i);
+        const ex = await findPart(pn);
+        if (ex) {
+          const e = partDupError(ex);
+          e.message += at;
+          throw e;
+        }
+      }
+    }
     for (const b of rows) {
       const row = body(def, { ...b, __create: true }, req.user);
       const cols = Object.keys(row);
@@ -140,6 +180,10 @@ router.put(
       throw new HttpError(403, 'Bukan data cabang Anda');
     if (req.body && 'cabang_id' in req.body) req.body.cabang_id = await resolveCabang(req.body.cabang_id);
     const row = body(def, req.body, req.user);
+    if (def.table === 'master_parts' && row.part_number) {
+      const ex = await findPart(row.part_number, Number(req.params.id));
+      if (ex) throw partDupError(ex);
+    }
     const cols = Object.keys(row);
     if (cols.length)
       await exec(`UPDATE ${def.table} SET ${cols.map((c) => `\`${c}\` = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => row[c]), req.params.id]);
