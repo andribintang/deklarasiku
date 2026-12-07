@@ -338,7 +338,7 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
                       ))}
                     </tr>
                   ))}
-                  {grp && itemGroups.length > 1 && firstSum >= 0 && sumRow(`Subtotal ${grp.title(g.first)}`, g.rows.map((r) => r.it), false)}
+                  {grp && itemGroups.length > 1 && firstSum >= 0 && sumRow(`Subtotal ${grp.title(g.first)}${String(g.first.nomor_apr ?? '').trim() ? ` (APR ${String(g.first.nomor_apr).trim()})` : ''}`, g.rows.map((r) => r.it), false)}
                 </Fragment>
               ))}
               {firstSum >= 0 ? (
