@@ -86,7 +86,7 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
       {
         key: 'items',
         title: 'Vendor & Daftar Spare Part',
-        desc: 'Satu kotak per vendor dengan Nomor APR sendiri',
+        desc: 'Satu kotak per Nomor APR; 1 vendor boleh punya beberapa Nomor APR',
         items: true,
       },
       { key: 'att', title: 'Lampiran', desc: 'Dokumen APR / penawaran supplier', fields: ['lampiran_url'] },

@@ -428,21 +428,21 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
       items.forEach((it, i) => {
         for (const f of rowFields) if (f.required && !f.computed && empty(it[f.name])) e[`${i}:${f.name}`] = `${f.label} wajib diisi`;
       });
-      // Field grup (mis. Vendor & Nomor APR) wajib diisi sesuai aturan field & tidak boleh sama dengan grup lain
-      const seen = new Set<string>();
+      // Field grup (mis. Vendor & Nomor APR) wajib diisi sesuai aturan field
       for (const { g, idxs } of groups) {
         const it = items[idxs[0]];
         for (const f of itemFields) {
           if (!groupFieldSet.has(f.name) || f.computed) continue;
-          const val = String(it[f.name] ?? '').trim().toUpperCase();
-          if (!val) {
-            if (f.required) e[`g:${g}:${f.name}`] = `${f.label} wajib diisi`;
-            continue;
-          }
-          const k = `${f.name}:${val}`;
-          if (seen.has(k)) e[`g:${g}:${f.name}`] = `${f.label} sudah dipakai ${grp?.noun.toLowerCase() || 'grup'} lain`;
-          else seen.add(k);
+          if (f.required && !String(it[f.name] ?? '').trim()) e[`g:${g}:${f.name}`] = `${f.label} wajib diisi`;
         }
+      }
+      // Aturan antar grup (Spare Part: vendor boleh punya beberapa Nomor APR, pasangan vendor + APR tidak boleh dobel)
+      if (grp?.check) {
+        const res = grp.check(groups.map(({ idxs }) => items[idxs[0]] || {}));
+        res.forEach((r, i) => {
+          const k = r && `g:${groups[i].g}:${r.field}`;
+          if (r && k && !e[k]) e[k] = r.msg;
+        });
       }
     }
     return e;
@@ -987,6 +987,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-200 dark:hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5" /> Tambah baris ke {String(first.supplier || '').trim() || `${grp!.noun.toLowerCase()} ${gi + 1}`}
+            {String(first.nomor_apr || '').trim() ? ` (APR ${String(first.nomor_apr).trim().toUpperCase()})` : ''}
           </button>
         </div>
       </div>

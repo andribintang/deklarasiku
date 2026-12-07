@@ -204,6 +204,43 @@ export interface ItemGroupDef {
   addLabel: string;
   /** Sebutan satu grup (mis. "Vendor") */
   noun: string;
+  /**
+   * Cek isian antar grup. `firsts` = item pertama tiap grup (urut tampil).
+   * Hasil sejajar `firsts`: null bila valid, atau field grup yang salah + pesannya.
+   */
+  check?: (firsts: Record<string, any>[]) => ({ field: string; msg: string } | null)[];
+}
+
+/**
+ * Aturan grup Spare Part: satu vendor boleh punya beberapa Nomor APR (satu grup per APR).
+ * - Pasangan vendor + Nomor APR tidak boleh dobel.
+ * - Vendor yang muncul di lebih dari satu grup wajib mengisi Nomor APR di setiap grupnya.
+ * - Satu Nomor APR hanya milik satu vendor.
+ */
+function sparepartGroupCheck(firsts: Record<string, any>[]): ({ field: string; msg: string } | null)[] {
+  const t = (v: unknown) => String(v ?? '').trim();
+  const vendorKey = (it: Record<string, any>) => t(it.supplier_id) || t(it.supplier).toUpperCase();
+  const count = new Map<string, number>();
+  for (const it of firsts) {
+    const v = vendorKey(it);
+    if (v) count.set(v, (count.get(v) || 0) + 1);
+  }
+  const pairs = new Set<string>();
+  const vendorOfApr = new Map<string, string>();
+  return firsts.map((it) => {
+    const v = vendorKey(it);
+    if (!v) return null;
+    const name = t(it.supplier) || v;
+    const apr = t(it.nomor_apr).toUpperCase();
+    if (!apr) return (count.get(v) || 0) > 1 ? { field: 'nomor_apr', msg: `Vendor ${name} dipakai lebih dari satu kali. Isi Nomor APR yang berbeda di setiap grupnya` } : null;
+    const pair = `${v}|${apr}`;
+    if (pairs.has(pair)) return { field: 'nomor_apr', msg: `Nomor APR ${apr} untuk vendor ${name} sudah dipakai grup lain. Gabungkan ke grup itu atau isi Nomor APR lain` };
+    pairs.add(pair);
+    const owner = vendorOfApr.get(apr);
+    if (owner !== undefined && owner !== v) return { field: 'nomor_apr', msg: `Nomor APR ${apr} sudah dipakai vendor lain. Setiap Nomor APR hanya untuk satu vendor` };
+    vendorOfApr.set(apr, v);
+    return null;
+  });
 }
 
 /**
@@ -387,24 +424,13 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       sub: (it) => (txt(it.nomor_apr) ? `APR ${txt(it.nomor_apr)}` : 'Nomor APR belum diisi'),
       addLabel: 'Tambah Vendor / Supplier',
       noun: 'Vendor',
+      check: (firsts) => sparepartGroupCheck(firsts),
     },
     validateItems(items) {
-      // Satu vendor = satu Nomor APR, dan Nomor APR tiap vendor berbeda
-      const aprOf = new Map<string, string>();
-      const vendorOf = new Map<string, string>();
-      for (const it of items) {
-        const v = txt(it.supplier_id);
-        const name = txt(it.supplier) || v;
-        const apr = txt(it.nomor_apr).toUpperCase();
-        if (!v) continue;
-        if (aprOf.has(v) && aprOf.get(v) !== apr) return `Vendor ${name} dipakai di lebih dari satu grup. Satu vendor hanya boleh punya satu Nomor APR`;
-        aprOf.set(v, apr);
-        if (apr) {
-          if (vendorOf.has(apr) && vendorOf.get(apr) !== v) return `Nomor APR ${apr} dipakai lebih dari satu vendor. Setiap vendor harus punya Nomor APR berbeda`;
-          vendorOf.set(apr, v);
-        }
-      }
-      return null;
+      // Kelompokkan per pasangan vendor + Nomor APR, lalu cek aturan antar grup
+      const firsts = groupItems(MODULES.sparepart, items).map((g) => g.first);
+      const bad = sparepartGroupCheck(firsts).find(Boolean);
+      return bad ? bad.msg : null;
     },
     itemFields: [
       { name: 'supplier_id', label: 'Vendor / Supplier', type: 'lookup', lookup: 'vendors', fill: { supplier: 'name' }, required: true },
