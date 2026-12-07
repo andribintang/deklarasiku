@@ -55,6 +55,7 @@ function LookupInput({
   invalid,
   onCreate,
   createLabel,
+  createIfMissing,
 }: {
   field: Field;
   value: any;
@@ -64,6 +65,7 @@ function LookupInput({
   invalid?: boolean;
   onCreate?: (text: string) => void;
   createLabel?: string;
+  createIfMissing?: boolean;
 }) {
   const src = LOOKUPS[field.lookup!];
   const rows = useLookup(field.lookup);
@@ -109,6 +111,10 @@ function LookupInput({
 
   const fuse = useMemo(() => new Fuse(rows, { keys: [src.label, ...(src.sub ? [src.sub] : [])], threshold: 0.35 }), [rows, src]);
   const results = text && open ? fuse.search(text).slice(0, 30).map((r) => r.item) : rows.slice(0, 30);
+  /** Tombol tambah baru: selalu tampil, atau (createIfMissing) hanya bila teks yang diketik tidak persis ada di data */
+  const norm = (x: unknown) => String(x ?? '').toUpperCase().replace(/\s+/g, '');
+  const showCreate =
+    !!onCreate && (!createIfMissing || (!!norm(text) && !rows.some((r) => norm(r[src.label]) === norm(text))));
   const choose = (r: any) => {
     onChange(r[src.value]);
     setText(r[src.label]);
@@ -150,7 +156,7 @@ function LookupInput({
           if (!src.freeText && text !== lookupLabel(field.lookup, rows, value)) setText(lookupLabel(field.lookup, rows, value));
         }}
       />
-      {open && !disabled && (results.length > 0 || !!onCreate) && pos && createPortal(
+      {open && !disabled && (results.length > 0 || showCreate) && pos && createPortal(
         <div
           ref={menuRef}
           style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
@@ -169,11 +175,11 @@ function LookupInput({
               {src.sub && r[src.sub] && <div className="text-xs text-slate-500">{r[src.sub]}</div>}
             </button>
           ))}
-          {onCreate && (
+          {showCreate && onCreate && (
             <div className="sticky bottom-0 border-t border-slate-200 bg-white p-1.5 dark:border-slate-700 dark:bg-slate-900">
-              {!results.length && text.trim() && (
+              {(createIfMissing || !results.length) && text.trim() && (
                 <div className="px-2 pb-1.5 pt-0.5 text-xs text-slate-500">
-                  “{text.trim()}” belum terdaftar.
+                  “{text.trim()}” belum terdaftar{createIfMissing && results.length ? ' (hasil di atas hanya mirip)' : ''}.
                 </div>
               )}
               <button
@@ -182,7 +188,7 @@ function LookupInput({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setOpen(false);
-                  onCreate(text.trim() && text !== lookupLabel(field.lookup, rows, value) ? text.trim() : '');
+                  onCreate(createIfMissing ? text.trim() : text.trim() && text !== lookupLabel(field.lookup, rows, value) ? text.trim() : '');
                 }}
               >
                 <Plus className="h-4 w-4" /> {createLabel || 'Tambah baru'}
@@ -262,6 +268,7 @@ export function FieldInput({
   invalid,
   onCreate,
   createLabel,
+  createIfMissing,
 }: {
   field: Field;
   value: any;
@@ -270,6 +277,8 @@ export function FieldInput({
   /** Untuk lookup: tampilkan tombol "tambah baru" di dropdown (dipanggil dengan teks yang diketik) */
   onCreate?: (text: string) => void;
   createLabel?: string;
+  /** Tombol "tambah baru" hanya muncul bila teks yang diketik belum ada di data lookup */
+  createIfMissing?: boolean;
   disabled?: boolean;
   /** tandai merah (validasi gagal) */
   invalid?: boolean;
@@ -287,7 +296,7 @@ export function FieldInput({
   }
   switch (field.type) {
     case 'lookup':
-      return <LookupInput field={field} value={value} onChange={onChange} onPick={onPick} disabled={ro} invalid={invalid} onCreate={onCreate} createLabel={createLabel} />;
+      return <LookupInput field={field} value={value} onChange={onChange} onPick={onPick} disabled={ro} invalid={invalid} onCreate={onCreate} createLabel={createLabel} createIfMissing={createIfMissing} />;
     case 'textarea':
       return <textarea className={cn('input min-h-20', inv)} disabled={ro} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
     case 'select': {

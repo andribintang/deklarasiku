@@ -35,6 +35,8 @@ import { confetti, Spinner, useToast } from '../components/ui';
 import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
 import { VendorRegisterModal } from '../components/VendorRegisterModal';
+import { PartRegisterModal } from '../components/PartRegisterModal';
+import { MASTERS } from '../../shared/masters';
 import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
 import { AttachmentLink } from '../components/Lightbox';
 
@@ -106,6 +108,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [conflicts, setConflicts] = useState<Row[] | null>(null);
   /** Popup tambah vendor baru: field lookup vendor yang memanggil + baris item (null = header) */
   const [vendorReg, setVendorReg] = useState<{ field: Field; idx: number | null; text: string; gid?: string } | null>(null);
+  /** Popup tambah item spare part baru (Master Spare Part) dari kolom Part Number baris item */
+  const [partReg, setPartReg] = useState<{ field: Field; idx: number; text: string } | null>(null);
   const itemFields = mod.itemFields || [];
   /** Item berkelompok (Spare Part: grup per vendor dengan Nomor APR sendiri). Field grup diisi di kepala grup. */
   const grp = mod.itemGroup;
@@ -753,6 +757,18 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     setVendorReg(null);
   };
 
+  /** Lookup Part Number: bila part tidak ditemukan, tombol "Tambah item baru" membuka popup Master Spare Part */
+  const partCreate = (f: Field, idx: number) =>
+    f.type === 'lookup' && f.lookup === 'master_parts' && !f.computed && !!user && MASTERS.master_parts.writeRoles.includes(user.role)
+      ? { onCreate: (text: string) => setPartReg({ field: f, idx, text }), createLabel: 'Tambah item baru', createIfMissing: true }
+      : {};
+  const onPartSaved = (row: Row) => {
+    if (!partReg) return;
+    const { field, idx } = partReg;
+    pickFill(field.fill, row, (p) => setI(idx, { ...p, [field.name]: row.part_number }));
+    setPartReg(null);
+  };
+
   const itemCell = (f: Field, it: Row, idx: number, compact: boolean) => {
     const err = showErr(`${idx}:${f.name}`);
     const v = f.computed ? computed.its[idx]?.[f.name] ?? it[f.name] : it[f.name];
@@ -777,6 +793,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           onChange={(x) => setI(idx, { [f.name]: x })}
           onPick={(row) => pickFill(f.fill, row, (p) => setI(idx, p))}
           {...vendorCreate(f, idx)}
+          {...partCreate(f, idx)}
         />
         {!compact && err && <div className="mt-0.5 text-[11px] text-red-600">Wajib diisi</div>}
         {!compact && dupErr && <div className="mt-0.5 text-[11px] text-red-600">Invoice sudah pernah diklaim</div>}
@@ -1424,6 +1441,7 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         </div>
       </div>
 
+      <PartRegisterModal open={!!partReg} initialPartNumber={partReg?.text || ''} onClose={() => setPartReg(null)} onSaved={onPartSaved} />
       <VendorRegisterModal
         open={!!vendorReg}
         initialName={vendorReg?.text || ''}

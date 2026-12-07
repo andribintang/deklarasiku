@@ -1,6 +1,9 @@
 // Definisi master data (CRUD generik) dipakai backend & frontend.
 import { ADMIN_ROLES, HO_ROLES, MASTER_ROLES, ROLES, type Field, type Role } from './config.js';
 
+/** Bentuk baku Part Number untuk simpan & cek duplikat: huruf besar, tanpa spasi */
+export const normPartNumber = (v: unknown) => String(v ?? '').toUpperCase().replace(/\s+/g, '');
+
 export interface MasterDef {
   key: string;
   title: string;

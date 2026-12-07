@@ -120,7 +120,7 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
             true,
           ],
           ['Nomor APR', 'Diisi per vendor (bila sudah ada). Setiap vendor harus punya Nomor APR yang berbeda.'],
-          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Deskripsi dan HET terisi otomatis. Part baru boleh diketik manual.', true],
+          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Deskripsi dan HET terisi otomatis. Bila tidak ditemukan, klik "Tambah item baru" untuk menyimpan part ke Master Spare Part (Part Number tidak boleh ganda; bila sudah ada, sistem memberi tahu dan Anda bisa memakai item yang ada).', true],
           ['Deskripsi dan HET', 'Nama part dan harga eceran tertinggi.', true],
           ['Diskon % / Cost', 'Cost = HET − Diskon %. Anda boleh mengetik Cost langsung, Diskon % akan menyesuaikan.'],
           ['Up Harga % / Harga Jual', 'Harga Jual = Cost + Up Harga %. Harga Jual juga boleh diketik langsung.'],
@@ -151,7 +151,7 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       {
         title: 'Rincian Item (satu baris per part)',
         rows: [
-          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Description, Harga Beli (Cost) dan Harga Jual (HET) terisi otomatis. Part yang belum ada di master boleh diketik manual.', true],
+          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Description, Harga Beli (Cost) dan Harga Jual (HET) terisi otomatis. Bila tidak ditemukan, klik "Tambah item baru" untuk menyimpan part ke Master Spare Part (Part Number tidak boleh ganda; bila sudah ada, sistem memberi tahu dan Anda bisa memakai item yang ada).', true],
           ['Description', 'Nama part, huruf otomatis kapital. Boleh diubah.', true],
           ['Qty', 'Jumlah part.', true],
           ['Harga Beli', 'Opsional. Terisi dari Cost master bila ada, boleh diubah.'],
