@@ -4,7 +4,6 @@ import { api, errMsg } from '../lib/api';
 import { Button, PasswordInput } from '../components/ui';
 import { AppIcon, loginBgStyle, useBranding } from '../context/BrandingContext';
 import { useForceLight } from '../context/ThemeContext';
-import { Info } from 'lucide-react';
 
 export default function Login() {
   const { login, register } = useAuth();
@@ -53,14 +52,6 @@ export default function Login() {
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-3">
-            {mode === 'login' && (
-              <div className="flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-800">
-                <Info className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>
-                  Untuk user lama silahkan gunakan email yang pernah digunakan dan password: <b className="font-mono">bintang123</b>
-                </span>
-              </div>
-            )}
             {mode === 'register' && (
               <>
                 <div>
