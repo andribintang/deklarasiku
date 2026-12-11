@@ -165,8 +165,16 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       <>Tanpa approval Kepala Bengkel: klik <b>Ajukan</b> langsung mengirim ke Koordinator HO, Service Manager, dan Manajer Finance sekaligus (paralel).</>,
       'Total = jumlah Sub Total semua baris. Total Harga Beli = jumlah Qty × Harga Beli (informasi).',
       <>Jika ditolak, pengaju bisa <b>Ubah & Kirim Ulang</b>. Selama masih menunggu approval, pengajuan tidak bisa diubah.</>,
+      <>
+        Setelah pengajuan <b>Selesai</b> (disetujui semua approver), Admin Cabang membuka detail dokumen dan mengisi <b>No. Good Received</b> (1 nomor per
+        pengajuan, tidak boleh sama dengan pengajuan lain), lalu klik Simpan. Nomor ini tidak bisa diisi sebelum pengajuan disetujui.
+      </>,
+      <>
+        Selama masih ada pengajuan Input Stok cabang Anda yang sudah Selesai tapi <b>No. Good Received</b>-nya kosong, cabang <b>tidak bisa membuat pengajuan
+        Input Stok baru</b>. Form baru menampilkan daftar pengajuan yang harus dilengkapi.
+      </>,
     ],
-    print: 'Tombol Cetak membuka formulir resmi: tabel item dengan baris TOTAL, lalu tanda tangan Diajukan oleh, Mengetahui ADH (tanda tangan basah), Koordinator HO, Service Manager, dan Manajer Finance.',
+    print: 'No. Good Received ikut tercetak di kepala formulir bila sudah diisi. Tombol Cetak membuka formulir resmi: tabel item dengan baris TOTAL, lalu tanda tangan Diajukan oleh, Mengetahui ADH (tanda tangan basah), Koordinator HO, Service Manager, dan Manajer Finance.',
   },
   mediator: {
     icon: HandCoins,
@@ -325,7 +333,7 @@ const STATUS_GUIDE: { status: string; meaning: ReactNode; action: ReactNode }[] 
     meaning: 'Sudah ditandatangani Kepala Bengkel. Approver berikutnya menyetujui bersamaan (paralel), urutannya bebas.',
     action: <>Tidak bisa diubah. Pantau saja, atau kirim pengingat lewat <b>Kirim WA</b>.</>,
   },
-  { status: 'FINISH', meaning: 'Semua approver sudah menyetujui.', action: <>Cetak dokumen. Cancel Invoice: isi Nomor Invoice Pengganti.</> },
+  { status: 'FINISH', meaning: 'Semua approver sudah menyetujui.', action: <>Cetak dokumen. Cancel Invoice: isi Nomor Invoice Pengganti. Input Stok Spare Part: isi No. Good Received.</> },
   {
     status: 'REJECTED',
     meaning: 'Ditolak, alasan tampil di detail.',
@@ -353,6 +361,10 @@ const FAQ: { q: string; a: ReactNode }[] = [
   {
     q: '"Pengajuan diblokir: lengkapi dulu Nomor Invoice Pengganti …"',
     a: 'Buka Cancel Invoice berstatus Selesai yang disebut di pesan, isi Nomor Invoice Pengganti, klik Simpan. Setelah itu Anda bisa mengajukan lagi.',
+  },
+  {
+    q: '"Pengajuan diblokir: isi dulu No. Good Received …"',
+    a: 'Buka Input Stok Spare Part berstatus Selesai yang disebut di pesan (atau klik nomornya di peringatan form), isi No. Good Received, klik Simpan. Setelah semua terisi, cabang bisa membuat pengajuan Input Stok baru.',
   },
   {
     q: '"No. Invoice … sudah pernah diajukan pembatalan"',

@@ -135,7 +135,13 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
         align: isNum(f.type) ? 'right' : undefined,
         total: f.type === 'money' ? 'money' : f.type === 'number' ? true : undefined,
         className: i === 0 ? 'whitespace-nowrap font-semibold text-brand-700' : f.type === 'date' ? 'whitespace-nowrap' : undefined,
-        render: (r: any) => <Cell f={f} v={r[f.name]} />,
+        render: (r: any) =>
+          // Field yang diisi setelah disetujui (mis. No. Good Received): tandai yang masih kosong pada pengajuan Selesai
+          f.postApproval && !r[f.name] && r.status === 'FINISH' ? (
+            <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">Belum diisi</span>
+          ) : (
+            <Cell f={f} v={r[f.name]} />
+          ),
       }));
     return [
       ...fieldCols,

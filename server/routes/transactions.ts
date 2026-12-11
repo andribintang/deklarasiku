@@ -355,6 +355,31 @@ async function cancelInvoiceGuard(user: AuthUser) {
     );
 }
 
+/** Pengajuan Input Stok Spare Part yang sudah disetujui penuh tetapi No. Good Received-nya belum diisi. */
+async function goodReceivedPending(cabangIds: number[]) {
+  if (!cabangIds.length) return [];
+  return q<any>(
+    `SELECT t.id, t.no_pengajuan, t.tanggal, t.cabang_id, c.name AS cabang_name FROM sparepart_stock_inputs t
+     LEFT JOIN cabang c ON c.id = t.cabang_id
+     WHERE t.deleted_at IS NULL AND t.status = 'FINISH' AND (t.no_good_received IS NULL OR TRIM(t.no_good_received) = '')
+       AND t.cabang_id IN (${cabangIds.map(() => '?').join(',')})
+     ORDER BY t.finished_at, t.id LIMIT 200`,
+    cabangIds,
+  );
+}
+
+/** Cabang tidak boleh membuat / mengirim pengajuan Input Stok baru selama ada pengajuan disetujui tanpa No. Good Received. */
+async function goodReceivedGuard(cabangId: number) {
+  const pending = await goodReceivedPending([cabangId]);
+  if (pending.length) {
+    const nos = pending.map((p) => p.no_pengajuan);
+    throw new HttpError(
+      409,
+      `Pengajuan diblokir: isi dulu No. Good Received untuk pengajuan yang sudah disetujui: ${nos.slice(0, 10).join(', ')}${nos.length > 10 ? ` (+${nos.length - 10} lainnya)` : ''}.`,
+    );
+  }
+}
+
 const invNo = (v: unknown) => String(v ?? '').trim().toUpperCase();
 
 /**
@@ -460,6 +485,15 @@ router.get(
     // Baris dalam form dikirim berurutan, sehingga nomor baris di modal konflik sesuai tampilan
     const conflicts = await invoiceConflicts(nos.map((no_invoice) => ({ no_invoice })), exclude);
     res.json({ duplicates: conflicts.filter((c) => c.source === 'db') });
+  }),
+);
+
+router.get(
+  '/sparepart_stock/_gr-pending',
+  ah(async (req, res) => {
+    const user = req.user!;
+    const ids = isBranchRole(user.role) ? user.cabang_ids : req.query.cabang_id ? [Number(req.query.cabang_id)] : [];
+    res.json({ pending: await goodReceivedPending(ids.filter(Boolean)) });
   }),
 );
 
@@ -594,7 +628,7 @@ router.get(
     historyStatusLabels(m, doc, logs).forEach((label, i) => (logs[i].status_label = label));
     const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
     const step = findStep(m, doc.status);
-    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT'].includes(l.action)).at(-1);
+    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED'].includes(l.action)).at(-1);
     const mode = await editMode(m, doc, user);
     const daysSince = lastAction ? (Date.now() - new Date(lastAction.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000 : 999;
     res.json({
@@ -619,6 +653,7 @@ router.get(
           m.key === 'cancel_invoice' &&
           doc.status === 'FINISH' &&
           (doc.submitted_by === user.id || ['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role)),
+        canSetGoodReceived: m.key === 'sparepart_stock' && canSetGoodReceived(doc, user),
       },
     });
   }),
@@ -637,6 +672,7 @@ router.post(
     const cabang = await one<any>('SELECT * FROM cabang WHERE id = ?', [cabangId]);
     if (!cabang) throw new HttpError(400, 'Cabang tidak ditemukan');
     if (m.key === 'cancel_invoice') await cancelInvoiceGuard(user);
+    if (m.key === 'sparepart_stock') await goodReceivedGuard(cabangId);
 
     if (m.createRoles && !m.createRoles.includes(user.role))
       throw new HttpError(403, 'Pengajuan baru hanya dapat dibuat oleh ' + m.createRoles.map((r) => ROLE_LABELS[r]).join(', '));
@@ -837,6 +873,7 @@ router.post(
     const doc = await loadDoc(m, Number(req.params.id));
     if (doc.status !== 'DRAFT') throw new HttpError(400, 'Dokumen sudah diajukan');
     if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
+    if (m.key === 'sparepart_stock') await goodReceivedGuard(Number(doc.cabang_id));
     const items = await currentItems(m, doc.id);
     if (m.key === 'mediator') {
       await mediatorGuard(doc, items, Number(doc.cabang_id), doc.id, true);
@@ -1064,7 +1101,7 @@ router.post(
     }
 
     const last = await one<any>(
-      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT') AND status_to = ? ORDER BY id DESC LIMIT 1",
+      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED') AND status_to = ? ORDER BY id DESC LIMIT 1",
       [m.key, doc.id, doc.status],
     );
     if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
@@ -1115,6 +1152,37 @@ router.post(
       [no, user.display_name, doc.id],
     );
     await log(m, doc.id, user, 'REPLACEMENT', doc.status, doc.status, `Invoice pengganti: ${no}`);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------------ No. Good Received (input stok spare part)
+/** Diisi Admin Cabang (cabang dokumen) setelah pengajuan disetujui penuh; Super Admin boleh mengoreksi. */
+function canSetGoodReceived(doc: any, user: AuthUser) {
+  if (doc.status !== 'FINISH') return false;
+  return user.role === 'SUPER_ADMIN' || (user.role === 'ADMIN_CABANG' && user.cabang_ids.includes(Number(doc.cabang_id)));
+}
+
+router.post(
+  '/sparepart_stock/:id/good-received',
+  ah(async (req, res) => {
+    const m = MODULES.sparepart_stock;
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (doc.status !== 'FINISH') throw new HttpError(400, 'No. Good Received hanya bisa diisi setelah pengajuan disetujui');
+    if (!canSetGoodReceived(doc, user)) throw new HttpError(403, 'No. Good Received hanya dapat diisi oleh Admin Cabang dari cabang pengajuan ini');
+    const no = String(req.body?.no_good_received || '').trim().toUpperCase();
+    if (!no) throw new HttpError(400, 'No. Good Received wajib diisi');
+    if (no.length > 100) throw new HttpError(400, 'No. Good Received terlalu panjang');
+    const old = invNo(doc.no_good_received);
+    if (no === old) return res.json({ ok: true });
+    const used = await one<any>(
+      `SELECT no_pengajuan FROM sparepart_stock_inputs WHERE deleted_at IS NULL AND id <> ? AND UPPER(TRIM(no_good_received)) = ? LIMIT 1`,
+      [doc.id, no],
+    );
+    if (used) throw new HttpError(409, `No. Good Received ${no} sudah dipakai di pengajuan ${used.no_pengajuan}`);
+    await exec('UPDATE sparepart_stock_inputs SET no_good_received = ? WHERE id = ?', [no, doc.id]);
+    await log(m, doc.id, user, 'GOOD_RECEIVED', doc.status, doc.status, old ? `No. Good Received: ${old} → ${no}` : `No. Good Received: ${no}`);
     res.json({ ok: true });
   }),
 );

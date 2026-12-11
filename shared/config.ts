@@ -113,6 +113,8 @@ export interface Field {
   imageMaxKB?: number;
   /** Untuk type lookup: hasil `fill` hanya mengisi field tujuan yang masih kosong di server (nilai yang diubah user dipertahankan) */
   fillEditable?: boolean;
+  /** Diisi setelah pengajuan selesai disetujui (FINISH) lewat detail dokumen, bukan di form pengajuan */
+  postApproval?: boolean;
 }
 
 /** Daftar URL dari nilai field file (multi foto disimpan dipisah baris baru). */
@@ -652,6 +654,8 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'tanggal', label: 'Tanggal', type: 'date', required: true, list: true },
       { name: 'sumber_barang', label: 'Sumber Barang', type: 'select', options: SUMBER_STOK, required: true, list: true },
       { name: 'sumber_lainnya', label: 'Sumber Lainnya', type: 'text', uppercase: true, placeholder: 'Ketik sumber barang' },
+      // Diisi Admin Cabang setelah pengajuan disetujui penuh; wajib terisi sebelum cabang membuat pengajuan baru
+      { name: 'no_good_received', label: 'No. Good Received', type: 'text', computed: true, postApproval: true, uppercase: true, list: true },
       { name: 'total_qty', label: 'Total Qty', type: 'number', computed: true, list: true },
       { name: 'grand_total_beli', label: 'Total Harga Beli', type: 'money', computed: true },
       { name: 'grand_total', label: 'Total (Harga Jual)', type: 'money', computed: true, list: true },
