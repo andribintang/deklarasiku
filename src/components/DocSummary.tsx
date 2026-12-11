@@ -474,7 +474,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
   if (mod.key === 'sparepart_stock') {
     const qty = items.reduce((s, it) => s + n(it.qty), 0);
     return (
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Total Harga Jual" icon={<Banknote className="h-3.5 w-3.5" />} tone="brand" value={formatCurrency(n(d.grand_total))} sub="Jumlah Sub Total (Qty × Harga Jual)" />
         <Stat label="Total Harga Beli" icon={<Wallet className="h-3.5 w-3.5" />} value={formatCurrency(n(d.grand_total_beli))} sub={n(d.grand_total_beli) ? 'Jumlah Qty × Harga Beli' : 'Harga beli belum diisi'} />
         <Stat
@@ -486,6 +486,13 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
               <ItemsInfo items={items} /> • {formatNumber(qty)} pcs
             </>
           }
+        />
+        <Stat
+          label="No. Good Received"
+          icon={<FileText className="h-3.5 w-3.5" />}
+          tone={d.no_good_received ? 'good' : d.status === 'FINISH' ? 'warn' : 'neutral'}
+          value={<span className="font-mono text-base">{d.no_good_received || (d.status === 'FINISH' ? 'Belum diisi' : '-')}</span>}
+          sub={d.no_good_received ? undefined : d.status === 'FINISH' ? 'Wajib diisi Admin Cabang' : 'Diisi Admin Cabang setelah disetujui'}
         />
       </div>
     );
@@ -563,7 +570,7 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
 const SHOWN_ELSEWHERE: Record<string, string[]> = {
   workshop: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total'],
   third_party: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total_beli', 'grand_total_jual'],
-  sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty'],
+  sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty', 'no_good_received'],
   sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
   mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
   service_activity: [

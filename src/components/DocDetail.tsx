@@ -20,6 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
   ROLLBACK: 'Rollback status',
   DELETE: 'Menghapus',
   REPLACEMENT: 'Input invoice pengganti',
+  GOOD_RECEIVED: 'Input No. Good Received',
   AUTO_FINISH: 'Selesai otomatis (alur approval diperbarui)',
 };
 
@@ -85,6 +86,7 @@ export default function DocDetail({
   // Verifikasi item Kepala Bengkel: 'ok' = dicentang, 'del' = dihapus dari pengajuan, kosong = belum dicentang
   const [itemDec, setItemDec] = useState<Record<string, 'ok' | 'del'>>({});
   const [replacement, setReplacement] = useState('');
+  const [goodReceived, setGoodReceived] = useState<string | null>(null);
   const [waOpen, setWaOpen] = useState(false);
   const [wa, setWa] = useState({ to: '', message: '' });
   const [waList, setWaList] = useState<{ mode: string; recipients: any[] } | null>(null);
@@ -127,6 +129,7 @@ export default function DocDetail({
       });
   };
   useEffect(load, [id, mod.key]);
+  useEffect(() => setGoodReceived(null), [id]);
 
   const act = async (action: string, body: any = {}) => {
     if ((action === 'reject' || action === 'revision') && !notes.trim()) {
@@ -287,6 +290,34 @@ export default function DocDetail({
           )}
 
           <ModuleHighlights mod={mod} data={{ ...data, doc: shown }} />
+
+          {p.canSetGoodReceived && (
+            <div className={cn('rounded-lg border p-3', doc.no_good_received ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30' : 'border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-900/20')}>
+              <label className="label">No. Good Received</label>
+              {!doc.no_good_received && (
+                <p className="mb-2 text-xs text-amber-800 dark:text-amber-200">
+                  Pengajuan sudah disetujui. Isi No. Good Received; selama belum diisi, cabang tidak bisa membuat pengajuan Input Stok baru.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <input
+                  className="input font-mono"
+                  placeholder="Ketik No. Good Received"
+                  maxLength={100}
+                  value={goodReceived ?? doc.no_good_received ?? ''}
+                  onChange={(e) => setGoodReceived(e.target.value.toUpperCase())}
+                />
+                <Button
+                  loading={busy === 'good-received'}
+                  disabled={!(goodReceived ?? doc.no_good_received ?? '').trim() || (goodReceived ?? doc.no_good_received) === doc.no_good_received}
+                  onClick={() => act('good-received', { no_good_received: goodReceived })}
+                >
+                  Simpan
+                </Button>
+              </div>
+            </div>
+          )}
+
 
           <InfoSections mod={mod} doc={shown} />
 
