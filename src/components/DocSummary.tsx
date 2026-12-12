@@ -29,7 +29,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { fileUrls, PARALLEL_STATUS, ROLE_LABELS, stepDone, type Field, type ModuleDef } from '../../shared/config';
+import { fileUrls, todayWIB, PARALLEL_STATUS, ROLE_LABELS, stepDone, type Field, type ModuleDef } from '../../shared/config';
 import { FORM_LAYOUTS } from '../lib/formLayout';
 import { cn, formatCurrency, formatDate, formatNumber } from '../lib/utils';
 import { displayValue, useLookup } from './FieldInput';
@@ -103,6 +103,8 @@ function headline(mod: ModuleDef, d: any): { title?: string; sub?: string } {
       return { title: d.supplier, sub: d.nomor_apr ? `APR ${d.nomor_apr}` : undefined };
     case 'sparepart_stock':
       return { title: d.sumber_barang === 'Lainnya' && d.sumber_lainnya ? d.sumber_lainnya : d.sumber_barang, sub: 'Sumber barang' };
+    case 'promo':
+      return { title: d.nama_promo, sub: d.target_konsumen };
     case 'cancel_invoice':
       return { title: d.nama_konsumen, sub: [d.no_polisi, d.no_work_order && `WO ${d.no_work_order}`].filter(Boolean).join(' • ') };
     default:
@@ -118,6 +120,7 @@ const TOTAL_LABEL: Record<string, string> = {
   service_activity: 'Total Pengeluaran',
   cancel_invoice: 'Nominal Invoice',
   sparepart_stock: 'Total Harga Jual',
+  promo: 'Total Estimasi Biaya',
 };
 
 export function DocHero({ mod, doc }: { mod: ModuleDef; doc: any }) {
@@ -471,6 +474,45 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
     );
   }
 
+  if (mod.key === 'promo') {
+    const today = todayWIB();
+    const mulai = String(d.berlaku_mulai || '').slice(0, 10);
+    const selesai = String(d.berlaku_selesai || '').slice(0, 10);
+    const fase = !mulai ? '' : today < mulai ? 'Belum dimulai' : selesai && today > selesai ? 'Sudah berakhir' : 'Sedang berlangsung';
+    const ok = items.filter((it) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved));
+    const maxDisc = ok.reduce((m, it) => Math.max(m, n(it.diskon_persen)), 0);
+    return (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <Stat
+          label="Total Estimasi Biaya"
+          icon={<Banknote className="h-3.5 w-3.5" />}
+          tone="brand"
+          value={formatCurrency(n(d.total_estimasi_biaya))}
+          sub={`${formatCurrency(n(d.biaya_per_unit))} / unit × ${formatNumber(n(d.target_ue))} unit`}
+          className="col-span-2 lg:col-span-1"
+        />
+        <Stat
+          label="Masa Berlaku"
+          icon={<CalendarDays className="h-3.5 w-3.5" />}
+          value={<span className="text-base sm:text-lg">{formatDate(mulai)} – {formatDate(selesai)}</span>}
+          sub={fase}
+          tone={fase === 'Sedang berlangsung' ? 'good' : fase === 'Sudah berakhir' ? 'warn' : 'neutral'}
+        />
+        <Stat
+          label="Part Promo"
+          icon={<Package className="h-3.5 w-3.5" />}
+          value={ok.length}
+          sub={
+            <>
+              <ItemsInfo items={items} />
+              {maxDisc > 0 && <> • diskon s.d. {formatNumber(maxDisc)}%</>}
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
   if (mod.key === 'sparepart_stock') {
     const qty = items.reduce((s, it) => s + n(it.qty), 0);
     return (
@@ -571,6 +613,7 @@ const SHOWN_ELSEWHERE: Record<string, string[]> = {
   workshop: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total'],
   third_party: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total_beli', 'grand_total_jual'],
   sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty', 'no_good_received'],
+  promo: ['no_pengajuan', 'nama_promo', 'total_estimasi_biaya'],
   sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
   mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
   service_activity: [
@@ -594,6 +637,8 @@ const SECTION_ICONS: Record<string, ReactNode> = {
   team: <Users className="h-3.5 w-3.5" />,
   when: <MapPin className="h-3.5 w-3.5" />,
   att: <ImageIcon className="h-3.5 w-3.5" />,
+  sk: <ImageIcon className="h-3.5 w-3.5" />,
+  cost: <Banknote className="h-3.5 w-3.5" />,
   notes: <FileText className="h-3.5 w-3.5" />,
 };
 

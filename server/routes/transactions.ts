@@ -99,12 +99,12 @@ async function sanitize(m: ModuleDef, body: any) {
   return { header, items };
 }
 
-function validate(m: ModuleDef, header: Record<string, any>, items: Record<string, any>[]) {
+function validate(m: ModuleDef, header: Record<string, any>, items: Record<string, any>[], submit = true) {
   for (const f of m.headerFields) {
     if (f.required && !f.computed && (header[f.name] === null || header[f.name] === undefined))
       throw new HttpError(400, `${f.label} wajib diisi`);
   }
-  const hmsg = m.validateHeader?.(header);
+  const hmsg = m.validateHeader?.(header, { submit });
   if (hmsg) throw new HttpError(400, hmsg);
   if (m.itemFields) {
     if (!items.length) throw new HttpError(400, 'Minimal satu baris item wajib diisi');
@@ -320,6 +320,8 @@ async function log(m: ModuleDef, docId: number, user: AuthUser, action: string, 
   );
 }
 
+const tgl = (v: unknown) => (v ? new Date(String(v).slice(0, 10) + 'T00:00:00').toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-');
+
 function notifyData(m: ModuleDef, doc: any, user: AuthUser, notes?: string) {
   return {
     ...doc,
@@ -329,6 +331,8 @@ function notifyData(m: ModuleDef, doc: any, user: AuthUser, notes?: string) {
     tanggal: doc[m.dateField],
     total: rupiah(doc[m.totalField]),
     // Input Stok Spare Part: sumber "Lainnya" diganti isian Sumber Lainnya
+    // Promo Bengkel: nama promo & masa berlaku untuk template WA
+    ...(m.key === 'promo' ? { nama_promo: doc.nama_promo, masa_berlaku: `${tgl(doc.berlaku_mulai)} s.d. ${tgl(doc.berlaku_selesai)}`, target_ue: Number(doc.target_ue) || 0 } : {}),
     ...(doc.sumber_barang ? { sumber_barang: doc.sumber_barang === 'Lainnya' && doc.sumber_lainnya ? doc.sumber_lainnya : doc.sumber_barang } : {}),
     status: STATUS_LABELS[doc.status] || doc.status,
     approver: `${user.display_name} (${user.role})`,
@@ -341,6 +345,16 @@ const notifyOpts = (m: ModuleDef, doc: any) => ({
   submittedBy: doc.submitted_by,
   link: `${m.path}?id=${doc.id}`,
 });
+
+/** Nama Kepala Bengkel aktif sebuah cabang (dipisah koma bila lebih dari satu). Dipakai Pengajuan Promo Bengkel. */
+async function kabengNames(cabangId: number): Promise<string | null> {
+  const rows = await q<any>(`SELECT display_name, cabang_id, cabang_ids FROM users WHERE is_active = 1 AND role = 'KABENG' ORDER BY display_name`);
+  const names = rows
+    .filter((u) => Number(u.cabang_id) === cabangId || parseJson<number[]>(u.cabang_ids, []).map(Number).includes(cabangId))
+    .map((u) => String(u.display_name || '').trim())
+    .filter(Boolean);
+  return names.length ? [...new Set(names)].join(', ').slice(0, 255) : null;
+}
 
 async function cancelInvoiceGuard(user: AuthUser) {
   const pending = await one<any>(
@@ -683,6 +697,7 @@ router.post(
     if (submitNow) validate(m, header, items);
     if (m.key === 'cancel_invoice') await cancelInvoiceDuplicate(header, 0);
     header[m.numberField] = await docNumber(m, cabang.code);
+    if (m.key === 'promo') header.kepala_bengkel = await kabengNames(cabangId);
     const plan = submitPlan(m, !!cabang.adh_approval_active, user);
     const status = submitNow ? plan.status : 'DRAFT';
     const row: Record<string, any> = {
@@ -808,13 +823,14 @@ router.put(
     if (mode === 'superadmin' && !note) throw new HttpError(400, 'Alasan perubahan wajib diisi', { code: 'EDIT_NOTES' });
     const { header, items } = await sanitize(m, req.body);
     const beforeItems = mode === 'superadmin' ? await currentItems(m, doc.id) : [];
+    if (m.key === 'promo' && mode !== 'superadmin') header.kepala_bengkel = await kabengNames(Number(doc.cabang_id));
     // Kirim ulang: semua item kembali menunggu verifikasi Kabeng. Koreksi Super Admin: status item
     // (disetujui / ditolak approver) dipertahankan dan total dihitung ulang dari item yang disetujui.
     if (mode === 'resubmit' && m.itemFields) {
       items.forEach((it) => (it.is_approved = 1));
       m.compute?.(header, items);
     }
-    if (mode !== 'draft') validate(m, { ...doc, ...header }, items);
+    if (mode !== 'draft') validate(m, { ...doc, ...header }, items, mode === 'resubmit');
     if (m.key === 'mediator') await mediatorGuard(header, items, Number(doc.cabang_id), doc.id, mode === 'resubmit');
     if (m.key === 'cancel_invoice' && mode !== 'draft') await cancelInvoiceDuplicate({ ...doc, ...header }, doc.id);
     const plan = mode === 'resubmit' ? submitPlan(m, !!doc.adh_approval_active, user) : null;

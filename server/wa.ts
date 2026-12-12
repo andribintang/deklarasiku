@@ -137,6 +137,21 @@ export const FALLBACK_TEMPLATES: Tpl[] = [
   },
   fin('Input Stok Spare Part', 'SPAREPART_STOCK_FINISH', 'Input Stok Spare Part'),
   {
+    trigger: 'PROMO_SUBMIT',
+    name: 'Promo Bengkel - Pengajuan Baru',
+    category: 'Promo Bengkel',
+    allowedRoles: ['KABENG'],
+    content: `*PENGAJUAN PROMO BENGKEL BARU*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nNama Promo: {nama_promo}\nMasa Berlaku: {masa_berlaku}\nTarget UE: {target_ue} unit\nTotal Estimasi Biaya: {total}\nDiajukan oleh: {nama_admin}\n\nMohon segera diperiksa dan disetujui.${FOOT}`,
+  },
+  {
+    trigger: 'PROMO_KABENG_APPROVE',
+    name: 'Promo Bengkel - Disetujui Kabeng',
+    category: 'Promo Bengkel',
+    allowedRoles: ['SERVICE_MANAGER'],
+    content: `*PROMO BENGKEL DIAJUKAN KEPALA BENGKEL*\n\nNo: {no_pengajuan}\nCabang: {cabang}\nNama Promo: {nama_promo}\nMasa Berlaku: {masa_berlaku}\nTarget UE: {target_ue} unit\nTotal Estimasi Biaya: {total}\nKepala Bengkel: {approver}\n\nMenunggu persetujuan Service Manager.${FOOT}`,
+  },
+  fin('Promo Bengkel', 'PROMO_FINISH', 'Promo Bengkel'),
+  {
     trigger: 'REQUEST_REVISION',
     name: 'Umum - Permintaan Revisi',
     category: 'Umum',

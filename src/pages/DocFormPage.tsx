@@ -460,8 +460,10 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         });
       }
     }
+    // Aturan tambahan per modul (mis. Promo Bengkel: urutan tanggal, diskon, Part Number ganda)
+    if (layout.check) for (const [k, msg] of Object.entries(layout.check(header, items))) if (!e[k] && (k.includes(':') || isVisible(k))) e[k] = msg;
     return e;
-  }, [cabangId, header, items, mod, itemFields, rowFields, groups, groupFieldSet, isRequired]);
+  }, [cabangId, header, items, mod, itemFields, rowFields, groups, groupFieldSet, isRequired, layout, isVisible]);
   const errCount = Object.keys(errors).length;
   const showErr = (k: string) => (tried ? errors[k] : undefined);
   const badItemRows = new Set(Object.keys(errors).filter((k) => /^\d+:/.test(k)).map((k) => Number(k.split(':')[0])));
@@ -697,6 +699,8 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     }
     const f = fieldByName[name];
     if (!f || !isVisible(name)) return null;
+    // Nama Kepala Bengkel diisi server saat disimpan; di form baru belum ada nilainya
+    if (name === 'kepala_bengkel' && empty(header[name])) return null;
     const err = showErr(name);
     if (isMed && name === 'payment_method') {
       const cur = String(header.payment_method || 'TRANSFER').toUpperCase();

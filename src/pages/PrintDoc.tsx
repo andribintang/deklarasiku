@@ -4,7 +4,7 @@ import { Copy, FileText, ImageDown, Printer, Receipt, X } from 'lucide-react';
 import { toBlob } from 'html-to-image';
 import { api } from '../lib/api';
 import { cn, formatCurrency, formatDate, formatNumber, statusLabel, terbilang } from '../lib/utils';
-import { groupItems, MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
+import { fileUrls, groupItems, MODULES, ROLE_LABELS, type Field, type ModuleKey } from '../../shared/config';
 import { displayValue, useLookup } from '../components/FieldInput';
 import { Button, Spinner, useToast } from '../components/ui';
 
@@ -18,6 +18,7 @@ const PAPERS = {
   A4: { label: 'A4', w: 210, h: 297, pad: 12, font: 11 },
   A5: { label: 'A5', w: 148, h: 210, pad: 8, font: 9 },
   A5L: { label: 'A5 Landscape', w: 210, h: 148, pad: 8, font: 10 },
+  A4L: { label: 'A4 Landscape', w: 297, h: 210, pad: 10, font: 11 },
 } as const;
 type PaperKey = keyof typeof PAPERS;
 
@@ -107,7 +108,8 @@ export default function PrintDoc() {
     const lastSubmit = logs.filter((x: any) => x.action === 'SUBMIT' || x.action === 'RESUBMIT').at(-1);
     const signers = [
       // Fee Mediator tidak mencetak kolom pemohon (TTD: Kabeng & ADH, lalu SM, Ops, Finance)
-      ...(mod.key === 'mediator'
+      // Promo Bengkel: diajukan oleh Kepala Bengkel (kolom pemohon tidak dicetak)
+      ...(mod.key === 'mediator' || mod.key === 'promo'
         ? []
         : [{ label: 'Diajukan oleh', name: submitter?.display_name, role: (mod.autoSubmitApprove && lastSubmit && ROLE_LABELS[lastSubmit.role as keyof typeof ROLE_LABELS]) || 'Pemohon', sig: submitter?.signature, at: doc.submitted_at }]),
       // Modul tanpa tahap ADH: kolom "Mengetahui ADH" tetap dicetak kosong untuk tanda tangan basah
@@ -130,11 +132,16 @@ export default function PrintDoc() {
         };
       }),
     ];
+    // Promo Bengkel: urutan seperti form Excel -> Diajukan Kepala Bengkel, Mengetahui ADH, Disetujui Service Manager
+    if (mod.key === 'promo') {
+      const ai = signers.findIndex((x: any) => x.label === 'Mengetahui ADH');
+      if (ai === 0 && signers.length > 1) signers.splice(1, 0, signers.shift()!);
+    }
     // Perkiraan tinggi (mm) di A5 untuk memilih kertas otomatis
     const wide = (f: Field) => f.span === 2 || f.type === 'textarea';
     const headerRows = Math.ceil((headers.filter((f) => !wide(f)).length + 2) / 2) + headers.filter(wide).reduce((s, f) => s + Math.max(1, String(data.doc[f.name]).split('\n').length), 0);
     const estA5 = 28 + headerRows * 4.2 + (itemCols.length ? (okItems.length + 2 + (mod.itemGroup ? itemGroups.length * 2 : 0)) * 5 : 0) + Math.ceil(signers.length / 3) * 27 + 10;
-    const auto: PaperKey = kind === 'kwitansi' ? 'A5L' : itemCols.length <= 6 && estA5 <= PAPERS.A5.h - 2 * PAPERS.A5.pad ? 'A5' : 'A4';
+    const auto: PaperKey = mod.key === 'promo' ? 'A4L' : kind === 'kwitansi' ? 'A5L' : itemCols.length <= 6 && estA5 <= PAPERS.A5.h - 2 * PAPERS.A5.pad ? 'A5' : 'A4';
     return { headers, itemCols, okItems, itemGroups, signers, auto, wide };
   }, [mod, data, kind]);
 
@@ -238,6 +245,8 @@ export default function PrintDoc() {
         >
           {kind === 'kwitansi' ? (
             <Kwitansi data={data} company={company} paper={paperKey} />
+          ) : mod.key === 'promo' ? (
+            <PromoDoc data={data} company={company} paper={paperKey} signers={layout.signers} />
           ) : (
             <FormDoc mod={mod} data={data} company={company} paper={paperKey} layout={layout} />
           )}
@@ -382,6 +391,97 @@ function FormDoc({ mod, data, company, paper, layout }: { mod: (typeof MODULES)[
         </div>
       ))}
       <div className="mt-4 text-[0.8em] text-slate-500">Dicetak dari System Approval Bintang Motor pada {new Date().toLocaleString('id-ID')}</div>
+    </>
+  );
+}
+
+/** Formulir Pengajuan Promo Bengkel: mengikuti form Excel (data promo kiri, materi desain kanan, tabel part, S&K, tanda tangan). */
+function PromoDoc({ data, company, paper, signers }: { data: any; company: any; paper: PaperKey; signers: any[] }) {
+  const { doc, items } = data;
+  const ok = (items || []).filter((it: any) => it.is_approved);
+  const imgs = fileUrls(doc.materi_desain_url);
+  const metode = [String(doc.metode_sosialisasi || '').replace(/(^|,\s*)Lainnya(?=,|$)/, '').replace(/^,\s*|,\s*$/g, ''), doc.metode_lainnya].filter((x) => String(x || '').trim()).join(', ');
+  const cell = 'border border-black px-1.5 py-[3px] align-top';
+  const lab = cn(cell, 'w-[34%] bg-slate-50 font-bold');
+  const portrait = paper === 'A4' || paper === 'A5';
+  const range = (a: string, b: string) => (
+    <>
+      <td className={cn(cell, 'text-center')}>{formatDate(a)}</td>
+      <td className={cn(cell, 'w-[8%] text-center')}>s/d</td>
+      <td className={cn(cell, 'text-center')}>{formatDate(b)}</td>
+    </>
+  );
+  const Info = (
+    <table className="w-full border-collapse">
+      <tbody>
+        <tr><td className={lab}>Cabang</td><td colSpan={3} className={cell}>{doc.cabang_name}</td></tr>
+        <tr><td className={lab}>Kepala Bengkel</td><td colSpan={3} className={cell}>{signers[0]?.name || doc.kepala_bengkel || '-'}</td></tr>
+        <tr><td className={lab}>Nama Promo</td><td colSpan={3} className={cell}>{doc.nama_promo}</td></tr>
+        <tr><td className={lab}>Target Konsumen</td><td colSpan={3} className={cell}>{doc.target_konsumen}</td></tr>
+        <tr><td className={lab}>Metode Sosialisasi</td><td colSpan={3} className={cell}>{metode || '-'}</td></tr>
+        <tr><td className={lab}>Periode Sosialisasi</td>{range(doc.sosialisasi_mulai, doc.sosialisasi_selesai)}</tr>
+        <tr><td className={lab}>Biaya Promosi / Unit</td><td colSpan={3} className={cn(cell, 'text-right')}>{formatCurrency(doc.biaya_per_unit)}</td></tr>
+        <tr><td className={lab}>Target UE dari Promosi</td><td colSpan={3} className={cn(cell, 'text-right')}>{formatNumber(doc.target_ue)} unit</td></tr>
+        <tr><td className={lab}>Total Estimasi Biaya Promosi</td><td colSpan={3} className={cn(cell, 'bg-yellow-200 text-right text-[1.15em] font-bold')}>{formatCurrency(doc.total_estimasi_biaya)}</td></tr>
+        <tr><td className={lab}>Masa Berlaku Promo</td>{range(doc.berlaku_mulai, doc.berlaku_selesai)}</tr>
+      </tbody>
+    </table>
+  );
+  const Design = (
+    <div className="flex h-full flex-col border border-black">
+      <div className="border-b border-black bg-slate-100 py-[3px] text-center font-bold">MATERI DESAIN PROMO</div>
+      <div className={cn('flex flex-1 items-center justify-center gap-2 p-2', portrait ? 'min-h-[60mm]' : 'min-h-[45mm]')}>
+        {imgs.length ? (
+          imgs.map((u, i) => <img key={u} src={u} alt={`Materi desain ${i + 1}`} className={cn('min-w-0 object-contain', imgs.length > 1 ? 'max-w-[49%]' : 'max-w-full', portrait ? 'max-h-[75mm]' : 'max-h-[62mm]')} />)
+        ) : (
+          <span className="text-[0.85em] italic text-slate-400">Belum ada materi desain</span>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <>
+      <Kop company={company} title="Form Pengajuan Promo Bengkel" number={doc.no_pengajuan} sub={<><div>Tanggal: {formatDate(doc.tanggal)}</div><div>Status: <b>{statusLabel(doc.status, doc.status_label)}</b></div></>} />
+      <div className={cn('mb-2.5 grid gap-3', portrait ? 'grid-cols-1' : 'grid-cols-[1.55fr_1fr]')}>
+        {Info}
+        {Design}
+      </div>
+      <table className="mb-2.5 w-full border-collapse">
+        <thead>
+          <tr className="bg-slate-100">
+            {['No', 'Part Number', 'Item Name', 'HET', 'Diskon', 'Potongan / Unit', 'Harga Promo'].map((h) => <th key={h} className={cn(cell, 'text-center')}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {ok.map((it: any, i: number) => (
+            <tr key={it.id}>
+              <td className={cn(cell, 'w-[5%] text-center')}>{i + 1}</td>
+              <td className={cn(cell, 'whitespace-nowrap font-mono')}>{it.part_number}</td>
+              <td className={cn(cell, 'break-words')}>{it.item_name}</td>
+              <td className={cn(cell, 'whitespace-nowrap text-right')}>{formatCurrency(it.het)}</td>
+              <td className={cn(cell, 'whitespace-nowrap text-center')}>{formatNumber(it.diskon_persen)}%</td>
+              <td className={cn(cell, 'whitespace-nowrap text-right')}>{formatCurrency(it.potongan)}</td>
+              <td className={cn(cell, 'whitespace-nowrap text-right')}>{formatCurrency(it.harga_promo)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="border border-black px-2 py-1">
+        <div className="font-bold">Syarat dan Ketentuan</div>
+        <div className="whitespace-pre-wrap break-words">{doc.syarat_ketentuan || '-'}</div>
+      </div>
+      <div className="mt-4 grid grid-cols-3 gap-x-6" style={{ breakInside: 'avoid' }}>
+        {signers.map((s: any, i: number) => (
+          <div key={i} className="text-center">
+            <div className="mb-0.5 text-[0.9em]">{s.label}</div>
+            <div className="flex h-14 items-center justify-center">{s.sig ? <img src={s.sig} alt="ttd" className="max-h-full" /> : s.name ? <span className="text-[0.8em] italic text-slate-500">(tanda tangan elektronik)</span> : s.note ? <span className="text-[0.75em] italic text-slate-400">{s.note}</span> : null}</div>
+            <div className="border-t border-black pt-0.5 font-bold">{s.name || (s.note ? '-' : '...................')}</div>
+            <div className="text-[0.8em]">{s.role}</div>
+            <div className="text-[0.8em]">{s.at ? formatDate(s.at, true) : ''}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 text-[0.8em] text-slate-500">Dicetak dari System Approval Bintang Motor pada {new Date().toLocaleString('id-ID')}</div>
     </>
   );
 }
