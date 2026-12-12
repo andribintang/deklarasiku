@@ -82,7 +82,9 @@ export type FieldType =
   | 'file'
   | 'phone'
   /** pilihan ganda halaman aplikasi (disimpan dipisah koma) */
-  | 'pages';
+  | 'pages'
+  /** pilihan ganda dari `options` (disimpan dipisah koma) */
+  | 'multiselect';
 
 export interface Field {
   name: string;
@@ -143,7 +145,8 @@ export type ModuleKey =
   | 'mediator'
   | 'service_activity'
   | 'cancel_invoice'
-  | 'sparepart_stock';
+  | 'sparepart_stock'
+  | 'promo';
 
 export interface ModuleDef {
   key: ModuleKey;
@@ -174,8 +177,11 @@ export interface ModuleDef {
    * dokumen langsung masuk approval paralel. Pengajuan yang ditolak boleh diubah & dikirim ulang oleh pengaju.
    */
   autoSubmitApprove?: boolean;
-  /** Validasi tambahan atas header saat dikirim (pesan error, atau null bila valid) */
-  validateHeader?: (header: Record<string, any>) => string | null;
+  /**
+   * Validasi tambahan atas header saat dikirim (pesan error, atau null bila valid).
+   * `ctx.submit` = true saat pengajuan dikirim / dikirim ulang (bukan koreksi Super Admin).
+   */
+  validateHeader?: (header: Record<string, any>, ctx?: { submit?: boolean }) => string | null;
   /** Role tambahan yang menerima notifikasi in-app saat pengajuan dikirim */
   notifyRolesOnSubmit?: Role[];
   /** Role yang tidak boleh membuka modul */
@@ -275,6 +281,21 @@ const txt = (v: unknown) => String(v ?? '').trim();
 /** Daftar nilai unik (urutan kemunculan) digabung koma, dipotong agar muat VARCHAR(255) */
 const joinUniq = (xs: unknown[]) => [...new Set(xs.map(txt).filter(Boolean))].join(', ').slice(0, 255);
 const approved = (it: Record<string, any>) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved) || it.is_approved === true;
+
+/** Nilai field pilihan ganda (`multiselect`, disimpan dipisah koma). */
+export function multiValues(v: unknown): string[] {
+  return String(v ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+/** Pilihan Metode Sosialisasi di Pengajuan Promo Bengkel ("Lainnya" = diketik di Metode Lainnya) */
+export const METODE_SOSIALISASI = ['Spanduk / Banner', 'Brosur / Flyer', 'WhatsApp Konsumen', 'Media Sosial', 'SA di Bengkel', 'Lainnya'];
+
+/** Tanggal hari ini (WIB) dalam format YYYY-MM-DD */
+export const todayWIB = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const d10 = (v: unknown) => String(v ?? '').slice(0, 10);
 
 /** Pilihan Sumber Barang di Input Stok Spare Part ("Lainnya" = diketik di Sumber Lainnya) */
 export const SUMBER_STOK = ['Program LCR', 'Program Oli Gratis', 'Lainnya'];
@@ -688,6 +709,93 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       if ('sumber_barang' in h && h.sumber_barang !== 'Lainnya') h.sumber_lainnya = null;
     },
   },
+  promo: {
+    key: 'promo',
+    title: 'Pengajuan Promo Bengkel',
+    shortTitle: 'Promo Bengkel',
+    path: '/workshop-promos',
+    table: 'workshop_promos',
+    itemsTable: 'workshop_promo_items',
+    numberField: 'no_pengajuan',
+    dateField: 'tanggal',
+    prefix: 'PRM',
+    numberFormat: 'random',
+    createRoles: ['ADMIN_CABANG', 'KABENG', 'SUPER_ADMIN'],
+    kabengAutoApprove: true,
+    // Alur (keputusan user 2026-12-12): Kepala Bengkel -> Service Manager. ADH hanya kolom "Mengetahui ADH" di cetakan.
+    steps: [
+      { ...kabeng('PROMO_KABENG_APPROVE'), printLabel: 'Diajukan Kepala Bengkel' },
+      { status: 'WAITING_HO', label: 'Service Manager', roles: ['SERVICE_MANAGER'] },
+    ],
+    triggers: { submit: 'PROMO_SUBMIT', finish: 'PROMO_FINISH' },
+    totalField: 'total_estimasi_biaya',
+    headerFields: [
+      { name: 'no_pengajuan', label: 'No. Pengajuan', type: 'text', computed: true, list: true },
+      { name: 'tanggal', label: 'Tanggal Pengajuan', type: 'date', required: true, list: true },
+      // Nama Kepala Bengkel aktif cabang, diisi otomatis oleh server
+      { name: 'kepala_bengkel', label: 'Kepala Bengkel', type: 'text', computed: true },
+      { name: 'nama_promo', label: 'Nama Promo', type: 'text', required: true, list: true, span: 2, placeholder: 'Contoh: Diskon part LCR BAG' },
+      { name: 'target_konsumen', label: 'Target Konsumen', type: 'text', required: true, span: 2, placeholder: 'Contoh: Konsumen yang melakukan Treatment LCR' },
+      { name: 'metode_sosialisasi', label: 'Metode Sosialisasi', type: 'multiselect', options: METODE_SOSIALISASI, required: true, span: 2 },
+      { name: 'metode_lainnya', label: 'Metode Lainnya', type: 'text', span: 2, placeholder: 'Ketik metode sosialisasi lainnya' },
+      { name: 'sosialisasi_mulai', label: 'Periode Sosialisasi Mulai', type: 'date', required: true },
+      { name: 'sosialisasi_selesai', label: 'Periode Sosialisasi s.d.', type: 'date', required: true },
+      { name: 'berlaku_mulai', label: 'Masa Berlaku Mulai', type: 'date', required: true, list: true },
+      { name: 'berlaku_selesai', label: 'Masa Berlaku s.d.', type: 'date', required: true, list: true },
+      { name: 'biaya_per_unit', label: 'Biaya Promosi / Unit', type: 'money', required: true },
+      { name: 'target_ue', label: 'Target UE dari Promosi (Unit)', type: 'number', required: true, digits: true },
+      { name: 'total_estimasi_biaya', label: 'Total Estimasi Biaya Promosi', type: 'money', computed: true, list: true },
+      { name: 'syarat_ketentuan', label: 'Syarat dan Ketentuan', type: 'textarea', required: true },
+      { name: 'materi_desain_url', label: 'Materi Desain Promo', type: 'file', required: true, maxFiles: 2, imageMaxKB: 100 },
+      { name: 'lampiran_url', label: 'Lampiran Pendukung', type: 'file' },
+    ],
+    validateHeader(h, ctx) {
+      const metode = multiValues(h.metode_sosialisasi);
+      if (!metode.length) return 'Metode Sosialisasi wajib dipilih minimal satu';
+      const bad = metode.find((x) => !METODE_SOSIALISASI.includes(x));
+      if (bad) return `Metode Sosialisasi "${bad}" tidak dikenal`;
+      if (metode.includes('Lainnya') && !txt(h.metode_lainnya)) return 'Metode Lainnya wajib diisi bila memilih Lainnya';
+      if (d10(h.sosialisasi_selesai) < d10(h.sosialisasi_mulai)) return 'Periode Sosialisasi: tanggal s.d. tidak boleh sebelum tanggal mulai';
+      if (d10(h.berlaku_selesai) < d10(h.berlaku_mulai)) return 'Masa Berlaku Promo: tanggal s.d. tidak boleh sebelum tanggal mulai';
+      if (d10(h.berlaku_mulai) < d10(h.sosialisasi_mulai)) return 'Masa Berlaku Promo tidak boleh dimulai sebelum Periode Sosialisasi dimulai';
+      if (ctx?.submit && d10(h.berlaku_selesai) < todayWIB()) return 'Masa Berlaku Promo sudah lewat. Periksa kembali tanggalnya';
+      if (!(num(h.biaya_per_unit) > 0)) return 'Biaya Promosi / Unit harus lebih dari 0';
+      if (!(num(h.target_ue) > 0) || !Number.isInteger(num(h.target_ue))) return 'Target UE harus bilangan bulat lebih dari 0';
+      if (!fileUrls(h.materi_desain_url).length) return 'Materi Desain Promo wajib diunggah minimal 1 gambar';
+      return null;
+    },
+    itemTitle: 'Part yang Dipromosikan',
+    itemFields: [
+      { name: 'part_number', label: 'Part Number', type: 'lookup', lookup: 'master_parts', fill: { item_name: 'description', het: 'het' }, fillEditable: true, required: true, uppercase: true },
+      { name: 'item_name', label: 'Item Name', type: 'text', required: true, uppercase: true },
+      { name: 'het', label: 'HET', type: 'money', required: true },
+      { name: 'diskon_persen', label: 'Diskon', type: 'percent', required: true },
+      { name: 'potongan', label: 'Potongan / Unit', type: 'money', computed: true },
+      { name: 'harga_promo', label: 'Harga Promo', type: 'money', computed: true },
+    ],
+    validateItems(items) {
+      const seen = new Set<string>();
+      for (const [i, it] of items.entries()) {
+        const pn = txt(it.part_number).toUpperCase().replace(/\s+/g, '');
+        if (pn && seen.has(pn)) return `Baris ${i + 1}: Part Number ${pn} sudah ada di baris lain`;
+        seen.add(pn);
+        if (!(num(it.het) > 0)) return `Baris ${i + 1}: HET harus lebih dari 0`;
+        const d = num(it.diskon_persen);
+        if (d <= 0 || d > 100) return `Baris ${i + 1}: Diskon harus antara 1 dan 100%`;
+      }
+      return null;
+    },
+    compute(h, items) {
+      // Potongan / unit = HET x Diskon %; Harga Promo = HET - Potongan.
+      // Biaya Promosi / Unit diisi manual (keputusan user); Total Estimasi = Biaya / Unit x Target UE.
+      for (const it of items) {
+        it.potongan = round((num(it.het) * num(it.diskon_persen)) / 100);
+        it.harga_promo = round(num(it.het) - num(it.potongan));
+      }
+      if ('biaya_per_unit' in h || 'target_ue' in h) h.total_estimasi_biaya = round(num(h.biaya_per_unit) * num(h.target_ue));
+      if ('metode_sosialisasi' in h && !multiValues(h.metode_sosialisasi).includes('Lainnya')) h.metode_lainnya = null;
+    },
+  },
 };
 
 export const MODULE_LIST = Object.values(MODULES);
@@ -907,6 +1015,9 @@ export const TRIGGER_EVENTS = [
   'SERVICE_ACTIVITY_FINISH',
   'SPAREPART_STOCK_SUBMIT',
   'SPAREPART_STOCK_FINISH',
+  'PROMO_SUBMIT',
+  'PROMO_KABENG_APPROVE',
+  'PROMO_FINISH',
   'REQUEST_REVISION',
   'REQUEST_REJECT',
 ] as const;

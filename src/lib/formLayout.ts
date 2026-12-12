@@ -1,6 +1,6 @@
 // Tata letak halaman form pengajuan per modul: pembagian bagian (kartu bernomor),
 // mode tampilan rincian item, field ringkasan, dan aturan tampil/wajib bersyarat.
-import type { ModuleKey } from '../../shared/config';
+import { multiValues, type ModuleKey } from '../../shared/config';
 
 export type H = Record<string, any>;
 
@@ -44,6 +44,11 @@ export interface FormLayout {
   visibleWhen?: Record<string, (h: H) => boolean>;
   /** Field wajib tambahan bila kondisi true */
   requiredWhen?: Record<string, (h: H) => boolean>;
+  /**
+   * Validasi tambahan di form (ditampilkan di bawah field). Kunci = nama field header,
+   * atau `<indeks baris>:<field item>` untuk field item.
+   */
+  check?: (h: H, items: H[]) => Record<string, string>;
   /** Saat field item diubah (`patch`), kembalikan field lain yang ikut disesuaikan. `it` = baris setelah patch. */
   itemPatch?: (it: H, patch: H) => H;
 }
@@ -53,6 +58,8 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const has = (v: unknown) => v !== null && v !== undefined && v !== '';
 const isCash = (h: H) => String(h.payment_method || '').toUpperCase() === 'CASH';
 const isSumberLain = (h: H) => h.sumber_barang === 'Lainnya';
+const isMetodeLain = (h: H) => multiValues(h.metode_sosialisasi).includes('Lainnya');
+const d10 = (v: unknown) => String(v ?? '').slice(0, 10);
 
 export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
   workshop: {
@@ -182,6 +189,43 @@ export const FORM_LAYOUTS: Record<ModuleKey, FormLayout> = {
     ],
     visibleWhen: { sumber_lainnya: isSumberLain },
     requiredWhen: { sumber_lainnya: isSumberLain },
+  },
+  promo: {
+    sections: [
+      { key: 'info', title: 'Informasi Promo', desc: 'Cabang, nama promo, dan target konsumen', fields: ['__cabang', 'tanggal', 'kepala_bengkel', 'nama_promo', 'target_konsumen'], half: true },
+      { key: 'when', title: 'Periode & Sosialisasi', desc: 'Kapan promo disosialisasikan dan berlaku', fields: ['sosialisasi_mulai', 'sosialisasi_selesai', 'berlaku_mulai', 'berlaku_selesai', 'metode_sosialisasi', 'metode_lainnya'], half: true },
+      { key: 'cost', title: 'Biaya Promosi', desc: 'Total Estimasi = Biaya Promosi / Unit × Target UE', fields: ['biaya_per_unit', 'target_ue', 'total_estimasi_biaya'] },
+      { key: 'items', title: 'Part yang Dipromosikan', desc: 'Part dari Master Spare Part (HET terisi otomatis); Potongan = HET × Diskon', items: true },
+      { key: 'sk', title: 'Syarat & Ketentuan dan Materi Desain', desc: 'Materi desain wajib minimal 1 gambar, maks 2, dikompres otomatis < 100 KB', fields: ['syarat_ketentuan', 'materi_desain_url', 'lampiran_url'] },
+    ],
+    itemMode: 'table',
+    itemTitleField: 'item_name',
+    itemTotalField: 'harga_promo',
+    summary: [
+      { label: 'Biaya / Unit', get: (h) => n(h.biaya_per_unit) },
+      { label: 'Target UE', get: (h) => n(h.target_ue), kind: 'number' },
+    ],
+    visibleWhen: { metode_lainnya: isMetodeLain },
+    requiredWhen: { metode_lainnya: isMetodeLain },
+    check(h, items) {
+      const e: Record<string, string> = {};
+      if (has(h.sosialisasi_mulai) && has(h.sosialisasi_selesai) && d10(h.sosialisasi_selesai) < d10(h.sosialisasi_mulai)) e.sosialisasi_selesai = 'Tidak boleh sebelum tanggal mulai';
+      if (has(h.berlaku_mulai) && has(h.berlaku_selesai) && d10(h.berlaku_selesai) < d10(h.berlaku_mulai)) e.berlaku_selesai = 'Tidak boleh sebelum tanggal mulai';
+      if (has(h.berlaku_mulai) && has(h.sosialisasi_mulai) && d10(h.berlaku_mulai) < d10(h.sosialisasi_mulai)) e.berlaku_mulai = 'Tidak boleh sebelum periode sosialisasi dimulai';
+      if (has(h.biaya_per_unit) && !(n(h.biaya_per_unit) > 0)) e.biaya_per_unit = 'Harus lebih dari 0';
+      if (has(h.target_ue) && !(n(h.target_ue) > 0)) e.target_ue = 'Harus lebih dari 0';
+      const seen = new Map<string, number>();
+      items.forEach((it, i) => {
+        const pn = String(it.part_number ?? '').trim().toUpperCase().replace(/\s+/g, '');
+        if (pn) {
+          if (seen.has(pn)) e[`${i}:part_number`] = `Sudah ada di baris ${seen.get(pn)! + 1}`;
+          else seen.set(pn, i);
+        }
+        if (has(it.het) && !(n(it.het) > 0)) e[`${i}:het`] = 'Harus lebih dari 0';
+        if (has(it.diskon_persen) && (n(it.diskon_persen) <= 0 || n(it.diskon_persen) > 100)) e[`${i}:diskon_persen`] = 'Antara 1 dan 100%';
+      });
+      return e;
+    },
   },
   cancel_invoice: {
     sections: [

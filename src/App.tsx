@@ -88,6 +88,7 @@ export default function App() {
           <Route path="/third-party-expenses" element={mod('third_party')} />
           <Route path="/sparepart-purchases" element={mod('sparepart')} />
           <Route path="/sparepart-stock" element={mod('sparepart_stock')} />
+          <Route path="/workshop-promos" element={mod('promo')} />
           <Route path="/external-incentives" element={mod('mediator')} />
           <Route path="/service-activities" element={mod('service_activity')} />
           <Route path="/submit" element={mod('cancel_invoice')} />

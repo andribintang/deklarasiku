@@ -18,6 +18,7 @@ import {
   Lightbulb,
   Package,
   PackagePlus,
+  Megaphone,
   Paperclip,
   Pencil,
   Printer,
@@ -270,6 +271,61 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
     ),
     rules: ['Total Pengeluaran hanya menghitung baris biaya yang disetujui Kepala Bengkel.', 'Isi Catatan Hasil sebagai evaluasi singkat kegiatan.'],
     print: 'Tombol Cetak di detail dokumen membuka formulir resmi dengan tanda tangan digital.',
+  },
+  promo: {
+    icon: Megaphone,
+    menu: 'Pengajuan › Promo Bengkel',
+    when: 'Untuk mengajukan program promo spare part di bengkel (mis. diskon part untuk konsumen tertentu) beserta anggaran biaya promosinya, sebelum promo dijalankan.',
+    sections: [
+      {
+        title: 'Informasi Promo',
+        rows: [
+          ['Cabang dan Tanggal Pengajuan', 'Cabang dan tanggal pengajuan.', true],
+          ['Kepala Bengkel', 'Terisi otomatis dari Kepala Bengkel aktif cabang saat pengajuan disimpan.'],
+          ['Nama Promo', 'Contoh: Diskon part LCR BAG.', true],
+          ['Target Konsumen', 'Siapa yang mendapat promo, mis. konsumen yang melakukan Treatment LCR.', true],
+        ],
+      },
+      {
+        title: 'Periode & Sosialisasi',
+        rows: [
+          ['Periode Sosialisasi', 'Tanggal mulai dan s.d. promo diperkenalkan ke konsumen.', true],
+          ['Masa Berlaku Promo', 'Tanggal mulai dan s.d. promo berlaku. Tidak boleh dimulai sebelum periode sosialisasi, dan tidak boleh sudah lewat saat diajukan.', true],
+          ['Metode Sosialisasi', <>Klik satu atau beberapa pilihan (Spanduk / Banner, Brosur / Flyer, WhatsApp Konsumen, Media Sosial, SA di Bengkel). Pilih <b>Lainnya</b> lalu ketik metodenya bila tidak ada di daftar.</>, true],
+        ],
+      },
+      {
+        title: 'Biaya Promosi',
+        rows: [
+          ['Biaya Promosi / Unit', 'Diisi manual: biaya promosi untuk setiap unit konsumen.', true],
+          ['Target UE dari Promosi', 'Target jumlah unit entry (bilangan bulat).', true],
+          ['Total Estimasi Biaya Promosi', 'Dihitung otomatis: Biaya Promosi / Unit × Target UE.'],
+        ],
+      },
+      {
+        title: 'Part yang Dipromosikan (satu baris per part)',
+        rows: [
+          ['Part Number', 'Ketik part number. Jika ada di Master Spare Part, Item Name dan HET terisi otomatis. Bila tidak ditemukan, klik "Tambah item baru". Part Number yang sama tidak boleh dua kali.', true],
+          ['Item Name dan HET', 'Nama part dan harga eceran tertinggi (boleh disesuaikan).', true],
+          ['Diskon', 'Persentase diskon 1 sampai 100%.', true],
+          ['Potongan / Unit dan Harga Promo', 'Dihitung otomatis: Potongan = HET × Diskon, Harga Promo = HET − Potongan.'],
+        ],
+      },
+      {
+        title: 'Syarat & Ketentuan dan Materi Desain',
+        rows: [
+          ['Syarat dan Ketentuan', 'Tulis per baris, mis. 1. Berlaku selama stok tersedia.', true],
+          ['Materi Desain Promo', 'Wajib minimal 1 gambar, maksimal 2. Foto dikompres otomatis di bawah 100 KB dan ikut tercetak.', true],
+        ],
+      },
+    ],
+    attachment: 'Lampiran Pendukung opsional: foto (dikompres otomatis) atau PDF maksimal 5 MB. Lampiran ini tidak ikut dicetak.',
+    rules: [
+      <>Alur: Admin Cabang mengajukan, <b>Kepala Bengkel</b> memeriksa (centang setiap part) lalu menyetujui, kemudian <b>Service Manager</b> menyetujui. Jika Kepala Bengkel sendiri yang membuat, tahap Kepala Bengkel tercatat otomatis.</>,
+      'Total Estimasi Biaya Promosi = Biaya Promosi / Unit × Target UE.',
+      <>Jika ditolak sebelum ditandatangani Kepala Bengkel, pengaju bisa <b>Ubah & Kirim Ulang</b>.</>,
+    ],
+    print: 'Tombol Cetak membuka formulir A4 landscape seperti form Excel: data promo di kiri, Materi Desain Promo di kanan, tabel part, Syarat dan Ketentuan, lalu tanda tangan Diajukan Kepala Bengkel, Mengetahui ADH (tanda tangan basah), dan Disetujui Service Manager.',
   },
   cancel_invoice: {
     icon: FileX,

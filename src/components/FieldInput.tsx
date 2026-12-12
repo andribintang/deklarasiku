@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Fuse from 'fuse.js';
-import { Paperclip, Plus, Search, Upload } from 'lucide-react';
+import { Check, Paperclip, Plus, Search, Upload } from 'lucide-react';
 import { api, errMsg, uploadAttachment } from '../lib/api';
 import { cn, formatCurrency, formatNumber } from '../lib/utils';
-import { LOOKUPS, type Field, type LookupKey } from '../../shared/config';
+import { LOOKUPS, multiValues, type Field, type LookupKey } from '../../shared/config';
 import { useToast } from './ui';
 import MultiPicker from './MultiPicker';
 import { APP_PAGES, pageLabel, splitPages } from '../../shared/pages';
@@ -326,6 +326,42 @@ export function FieldInput({
           />
         </div>
       );
+    case 'multiselect': {
+      // Pilihan ganda berbentuk chip (disimpan dipisah koma, urutan mengikuti daftar opsi)
+      const sel = multiValues(value);
+      const opts = field.options || [];
+      const toggle = (o: string) => {
+        const next = sel.includes(o) ? sel.filter((x) => x !== o) : [...sel, o];
+        onChange(opts.filter((x) => next.includes(x)).join(', '));
+      };
+      return (
+        <div className={cn('flex flex-wrap gap-2 rounded-lg', invalid && 'ring-2 ring-red-100 dark:ring-red-900/40')}>
+          {opts.map((o) => {
+            const on = sel.includes(o);
+            return (
+              <button
+                key={o}
+                type="button"
+                disabled={ro}
+                aria-pressed={on}
+                onClick={() => toggle(o)}
+                className={cn(
+                  'inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition',
+                  on
+                    ? 'border-brand-600 bg-brand-600 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:border-brand-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200',
+                  invalid && !on && '!border-red-400',
+                  ro && 'opacity-60',
+                )}
+              >
+                {on && <Check className="h-3.5 w-3.5" />}
+                {o}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
     case 'file':
       return <FileInput value={value} onChange={onChange} disabled={ro} />;
     case 'date':
