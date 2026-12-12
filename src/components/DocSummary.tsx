@@ -58,7 +58,7 @@ export async function copyText(text: string) {
   }
 }
 
-function CopyBtn({ text, label }: { text: string; label: string }) {
+export function CopyBtn({ text, label, small }: { text: string; label: string; small?: boolean }) {
   const toast = useToast();
   const [ok, setOk] = useState(false);
   return (
@@ -73,7 +73,10 @@ function CopyBtn({ text, label }: { text: string; label: string }) {
           setTimeout(() => setOk(false), 1500);
         } else toast.error('Gagal menyalin, salin manual');
       }}
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+      className={cn(
+        small ? 'h-6 w-6' : 'h-7 w-7',
+        'flex shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800',
+      )}
     >
       {ok ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
     </button>

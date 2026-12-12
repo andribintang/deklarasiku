@@ -722,7 +722,8 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     numberFormat: 'random',
     createRoles: ['ADMIN_CABANG', 'KABENG', 'SUPER_ADMIN'],
     kabengAutoApprove: true,
-    // Alur (keputusan user 2026-12-12): Kepala Bengkel -> Service Manager. ADH hanya kolom "Mengetahui ADH" di cetakan.
+    // Alur (keputusan user 2026-12-12): Kepala Bengkel -> Service Manager. Tanpa ADH, juga tidak ada kolom "Mengetahui ADH" di cetakan.
+    noAdhSignature: true,
     steps: [
       { ...kabeng('PROMO_KABENG_APPROVE'), printLabel: 'Diajukan Kepala Bengkel' },
       { status: 'WAITING_HO', label: 'Service Manager', roles: ['SERVICE_MANAGER'] },
