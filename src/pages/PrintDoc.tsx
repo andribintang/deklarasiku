@@ -132,11 +132,6 @@ export default function PrintDoc() {
         };
       }),
     ];
-    // Promo Bengkel: urutan seperti form Excel -> Diajukan Kepala Bengkel, Mengetahui ADH, Disetujui Service Manager
-    if (mod.key === 'promo') {
-      const ai = signers.findIndex((x: any) => x.label === 'Mengetahui ADH');
-      if (ai === 0 && signers.length > 1) signers.splice(1, 0, signers.shift()!);
-    }
     // Perkiraan tinggi (mm) di A5 untuk memilih kertas otomatis
     const wide = (f: Field) => f.span === 2 || f.type === 'textarea';
     const headerRows = Math.ceil((headers.filter((f) => !wide(f)).length + 2) / 2) + headers.filter(wide).reduce((s, f) => s + Math.max(1, String(data.doc[f.name]).split('\n').length), 0);
@@ -470,9 +465,10 @@ function PromoDoc({ data, company, paper, signers }: { data: any; company: any; 
         <div className="font-bold">Syarat dan Ketentuan</div>
         <div className="whitespace-pre-wrap break-words">{doc.syarat_ketentuan || '-'}</div>
       </div>
-      <div className="mt-4 grid grid-cols-3 gap-x-6" style={{ breakInside: 'avoid' }}>
+      {/* Promo Bengkel: Diajukan Kepala Bengkel (kiri) & Disetujui Service Manager (kanan), seperti form Excel */}
+      <div className="mt-4 flex justify-between gap-x-6" style={{ breakInside: 'avoid' }}>
         {signers.map((s: any, i: number) => (
-          <div key={i} className="text-center">
+          <div key={i} className="w-[32%] text-center">
             <div className="mb-0.5 text-[0.9em]">{s.label}</div>
             <div className="flex h-14 items-center justify-center">{s.sig ? <img src={s.sig} alt="ttd" className="max-h-full" /> : s.name ? <span className="text-[0.8em] italic text-slate-500">(tanda tangan elektronik)</span> : s.note ? <span className="text-[0.75em] italic text-slate-400">{s.note}</span> : null}</div>
             <div className="border-t border-black pt-0.5 font-bold">{s.name || (s.note ? '-' : '...................')}</div>

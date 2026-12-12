@@ -7,7 +7,7 @@ import { FORM_LAYOUTS } from '../lib/formLayout';
 import { displayValue, useLookup } from './FieldInput';
 import { Button, confetti, Modal, Spinner, useToast } from './ui';
 import { refreshBadges } from './Shell';
-import { ApprovalStepper, copyText, DocHero, HistoryTimeline, InfoSections, ModuleHighlights, SectionTitle } from './DocSummary';
+import { ApprovalStepper, CopyBtn, copyText, DocHero, HistoryTimeline, InfoSections, ModuleHighlights, SectionTitle } from './DocSummary';
 
 const ACTION_LABEL: Record<string, string> = {
   CREATE: 'Membuat draft',
@@ -408,7 +408,15 @@ export default function DocDetail({
                           </td>
                           {tableFields.map((f) => (
                             <td key={f.name} className={cn(['money', 'number', 'percent'].includes(f.type) && 'whitespace-nowrap text-right', struck && 'line-through opacity-50')}>
-                              <LookupCell f={f} v={it[f.name]} />
+                              {f.name === 'part_number' && String(it[f.name] ?? '').trim() ? (
+                                // Part Number: ikon salin agar cepat ditempel ke sistem lain
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="font-mono">{it[f.name]}</span>
+                                  <CopyBtn small text={String(it[f.name]).trim()} label="Part Number" />
+                                </span>
+                              ) : (
+                                <LookupCell f={f} v={it[f.name]} />
+                              )}
                             </td>
                           ))}
                           {verifying && (

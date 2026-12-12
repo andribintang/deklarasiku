@@ -325,7 +325,7 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       'Total Estimasi Biaya Promosi = Biaya Promosi / Unit × Target UE.',
       <>Jika ditolak sebelum ditandatangani Kepala Bengkel, pengaju bisa <b>Ubah & Kirim Ulang</b>.</>,
     ],
-    print: 'Tombol Cetak membuka formulir A4 landscape seperti form Excel: data promo di kiri, Materi Desain Promo di kanan, tabel part, Syarat dan Ketentuan, lalu tanda tangan Diajukan Kepala Bengkel, Mengetahui ADH (tanda tangan basah), dan Disetujui Service Manager.',
+    print: 'Tombol Cetak membuka formulir A4 landscape seperti form Excel: data promo di kiri, Materi Desain Promo di kanan, tabel part, Syarat dan Ketentuan, lalu tanda tangan Diajukan Kepala Bengkel dan Disetujui Service Manager (tanpa kolom ADH). Di detail dokumen, klik ikon salin di samping Part Number untuk menyalinnya.',
   },
   cancel_invoice: {
     icon: FileX,
