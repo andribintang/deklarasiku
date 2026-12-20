@@ -5,6 +5,7 @@ import DataTable from '../components/DataTable';
 import { FieldInput } from '../components/FieldInput';
 import { Button, PageHeader, PasswordInput, useToast } from '../components/ui';
 import BrandingSettings from '../components/BrandingSettings';
+import SmtpSettings from '../components/SmtpSettings';
 import { useAuth } from '../context/AuthContext';
 
 export default function Settings() {
@@ -29,6 +30,7 @@ export default function Settings() {
     <div className="space-y-5">
       <PageHeader title="Pengaturan" />
       {user?.role === 'SUPER_ADMIN' && <BrandingSettings />}
+      {user?.role === 'SUPER_ADMIN' && <SmtpSettings />}
       <div className="card p-5">
         <h3 className="mb-3 font-semibold">Identitas Perusahaan (kop cetak)</h3>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

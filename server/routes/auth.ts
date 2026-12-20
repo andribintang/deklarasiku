@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { ah, checkPassword, hashPassword, HttpError, loadUser, normalizePhone, requireAuth, requireImpersonator, signToken } from '../auth.js';
-import { exec, one, q } from '../db.js';
+import crypto from 'node:crypto';
+import { exec, getSetting, one, q } from '../db.js';
+import { env } from '../env.js';
+import { getSmtp, resetPasswordMail, sendMail, smtpReady } from '../mail.js';
 import { notifyUsers } from '../push.js';
 import { ADMIN_ROLES, isBranchRole } from '../../shared/config.js';
 
@@ -58,6 +61,95 @@ router.post(
     );
     await notifyPendingRegistration(r.insertId).catch((e) => console.error('notif pendaftar gagal:', e));
     res.json({ token: signToken(r.insertId), user: await profile(r.insertId) });
+  }),
+);
+
+// ======== Lupa password via email ========
+const RESET_MINUTES = 30;
+const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+
+/** Batas sederhana di memori: maks `max` permintaan per `key` dalam `windowMs`. */
+const hits = new Map<string, number[]>();
+function limited(key: string, max: number, windowMs: number) {
+  const now = Date.now();
+  const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  if (arr.length >= max) {
+    hits.set(key, arr);
+    return true;
+  }
+  arr.push(now);
+  hits.set(key, arr);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < windowMs)) hits.delete(k);
+  return false;
+}
+
+router.post(
+  '/forgot-password',
+  ah(async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Format email tidak valid');
+    const smtp = await getSmtp();
+    if (!smtpReady(smtp)) throw new HttpError(503, 'Fitur reset password lewat email belum diaktifkan. Hubungi Admin HO / Super Admin untuk reset password.');
+    if (limited(`ip:${req.ip}`, 10, 15 * 60_000)) throw new HttpError(429, 'Terlalu banyak permintaan. Coba lagi beberapa menit lagi.');
+    // Jawaban selalu sama (email terdaftar atau tidak) agar daftar email user tidak bisa ditebak.
+    const done = () => res.json({ ok: true, minutes: RESET_MINUTES });
+    if (limited(`em:${email}`, 3, 15 * 60_000)) return done();
+    const u = await one<any>('SELECT id, display_name, email FROM users WHERE email = ? AND is_active = 1', [email]);
+    if (!u) return done();
+    const token = crypto.randomBytes(32).toString('hex');
+    // Tautan lama yang belum dipakai dibatalkan; hanya tautan terbaru yang berlaku.
+    await exec('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [u.id]);
+    await exec('INSERT INTO password_resets (user_id, token_hash, expires_at, request_ip) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), ?)', [
+      u.id,
+      sha256(token),
+      RESET_MINUTES,
+      String(req.ip || '').slice(0, 64),
+    ]);
+    const branding = await getSetting<any>('branding', { appName: 'Bintang Motor' });
+    const link = `${env.APP_URL.replace(/\/+$/, '')}/reset-password?token=${token}`;
+    const mail = resetPasswordMail({ name: u.display_name, appName: branding.appName || 'Bintang Motor', link, minutes: RESET_MINUTES });
+    try {
+      await sendMail(u.email, mail.subject, mail.html, mail.text, smtp);
+    } catch (e: any) {
+      console.error('kirim email reset gagal:', e?.message);
+      throw new HttpError(502, 'Email gagal dikirim. Coba lagi nanti atau hubungi Admin HO / Super Admin.');
+    }
+    done();
+  }),
+);
+
+async function validReset(token: string) {
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  return one<any>(
+    `SELECT r.id, r.user_id, u.email, u.display_name FROM password_resets r JOIN users u ON u.id = r.user_id
+     WHERE r.token_hash = ? AND r.used_at IS NULL AND r.expires_at > NOW() AND u.is_active = 1`,
+    [sha256(token)],
+  );
+}
+const INVALID_LINK = 'Tautan reset password tidak berlaku atau sudah kedaluwarsa. Silakan minta tautan baru.';
+
+/** Cek tautan sebelum form password baru ditampilkan. */
+router.get(
+  '/reset-password/:token',
+  ah(async (req, res) => {
+    if (limited(`chk:${req.ip}`, 30, 15 * 60_000)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi nanti.');
+    const r = await validReset(String(req.params.token || ''));
+    if (!r) throw new HttpError(400, INVALID_LINK);
+    res.json({ email: r.email, display_name: r.display_name });
+  }),
+);
+
+router.post(
+  '/reset-password',
+  ah(async (req, res) => {
+    if (limited(`rst:${req.ip}`, 20, 15 * 60_000)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi nanti.');
+    const r = await validReset(String(req.body?.token || ''));
+    if (!r) throw new HttpError(400, INVALID_LINK);
+    const np = String(req.body?.password || '');
+    if (np.length < 6) throw new HttpError(400, 'Password baru minimal 6 karakter');
+    await exec('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?', [await hashPassword(np), r.user_id]);
+    await exec('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [r.user_id]);
+    res.json({ ok: true, email: r.email });
   }),
 );
 
