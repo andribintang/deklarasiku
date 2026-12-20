@@ -9,6 +9,7 @@ import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
 import { META_DEFAULT } from '../meta.js';
 import { getVapid, notifyUsers } from '../push.js';
+import { getSmtp, sendMail, SMTP_DEFAULT, smtpReady, type SmtpSettings } from '../mail.js';
 import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT, webhookUrl } from '../wa.js';
 
 export const router = Router();
@@ -71,6 +72,8 @@ router.get(
       company: await getSetting('company', COMPANY_DEFAULT),
       branding: await getBranding(),
       cabang: await q("SELECT id, name, code FROM cabang WHERE is_active = 1 ORDER BY name"),
+      // Tombol "Lupa password" mengirim tautan via email hanya bila SMTP sudah diatur Super Admin
+      emailReset: smtpReady(await getSmtp()),
     });
   }),
 );
@@ -435,6 +438,64 @@ settings.post(
 settings.get(
   '/whatsapp/queue',
   ah(async (_req, res) => res.json(await q('SELECT * FROM wa_queue ORDER BY id DESC LIMIT 100'))),
+);
+// Email / SMTP untuk lupa password (Super Admin). Password SMTP tidak pernah dikirim balik ke browser.
+const PASS_MASK = '********';
+function cleanSmtp(b: any, cur: SmtpSettings): SmtpSettings {
+  const port = Math.round(Number(b.port) || 587);
+  if (port < 1 || port > 65535) throw new HttpError(400, 'Port SMTP tidak valid');
+  const fromEmail = String(b.fromEmail || '').trim().toLowerCase();
+  if (fromEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) throw new HttpError(400, 'Email pengirim tidak valid');
+  const pass = String(b.pass ?? '');
+  return {
+    host: String(b.host || '').trim().slice(0, 190),
+    port,
+    secure: !!b.secure,
+    user: String(b.user || '').trim().slice(0, 190),
+    // Kosong/tanda bintang = pakai password tersimpan
+    pass: !pass || pass === PASS_MASK ? cur.pass : pass,
+    fromName: String(b.fromName || '').trim().slice(0, 100),
+    fromEmail,
+  };
+}
+settings.get(
+  '/smtp',
+  requireRole('SUPER_ADMIN'),
+  ah(async (_req, res) => {
+    const s = { ...SMTP_DEFAULT, ...(await getSmtp()) };
+    res.json({ ...s, pass: s.pass ? PASS_MASK : '', passSet: !!s.pass, ready: smtpReady(s) });
+  }),
+);
+settings.post(
+  '/smtp',
+  requireRole('SUPER_ADMIN'),
+  ah(async (req, res) => {
+    const b = req.body || {};
+    const next = b.clear ? SMTP_DEFAULT : cleanSmtp(b, await getSmtp());
+    await setSetting('smtp', next);
+    res.json({ ok: true });
+  }),
+);
+settings.post(
+  '/smtp/test',
+  requireRole('SUPER_ADMIN'),
+  ah(async (req, res) => {
+    const s = cleanSmtp(req.body || {}, await getSmtp());
+    const to = String(req.body?.to || req.user!.email).trim();
+    if (!smtpReady(s)) throw new HttpError(400, 'Isi minimal Host, Port dan Email pengirim');
+    try {
+      await sendMail(
+        to,
+        'Tes email System Approval',
+        '<p>Email tes dari System Approval berhasil terkirim. Pengaturan SMTP sudah benar.</p>',
+        'Email tes dari System Approval berhasil terkirim. Pengaturan SMTP sudah benar.',
+        s,
+      );
+    } catch (e: any) {
+      throw new HttpError(502, 'Gagal mengirim: ' + (e?.response || e?.message || 'tidak diketahui'));
+    }
+    res.json({ ok: true, to });
+  }),
 );
 router.use('/settings', settings);
 
