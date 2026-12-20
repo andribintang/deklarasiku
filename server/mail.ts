@@ -45,3 +45,14 @@ export function resetPasswordMail(opts: { name: string; appName: string; link: s
 </table></td></tr></table></body></html>`;
   return { subject, html, text };
 }
+
+/** Pesan error SMTP yang mudah dipahami admin. */
+export function smtpErrorText(e: any): string {
+  const code = String(e?.code || '');
+  const raw = String(e?.response || e?.message || 'tidak diketahui');
+  if (code === 'EAUTH') return `Login SMTP ditolak (username / App Password salah). Untuk Gmail wajib pakai App Password 16 huruf, bukan password biasa. Detail: ${raw}`;
+  if (['ETIMEDOUT', 'ECONNREFUSED', 'ECONNECTION', 'ESOCKET', 'EHOSTUNREACH', 'ENOTFOUND'].includes(code) || /timeout/i.test(raw))
+    return `Server tidak bisa terhubung ke host SMTP (${code || 'timeout'}). Cek host & port, atau port SMTP (465/587) diblokir penyedia VPS. Coba port lain (587 tanpa SSL / 465 dengan SSL). Detail: ${raw}`;
+  if (/wrong version number|ssl/i.test(raw)) return `Pengaturan SSL tidak cocok dengan port. Port 465 = centang SSL, port 587 = tanpa SSL. Detail: ${raw}`;
+  return raw;
+}
