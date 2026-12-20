@@ -111,8 +111,8 @@ router.post(
     try {
       await sendMail(u.email, mail.subject, mail.html, mail.text, smtp);
     } catch (e: any) {
-      console.error('kirim email reset gagal:', e?.message);
-      throw new HttpError(502, 'Email gagal dikirim. Coba lagi nanti atau hubungi Admin HO / Super Admin.');
+      console.error('kirim email reset gagal:', e?.code, e?.response || e?.message);
+      throw new HttpError(400, 'Email gagal dikirim. Coba lagi nanti atau hubungi Admin HO / Super Admin.');
     }
     done();
   }),

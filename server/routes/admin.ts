@@ -9,7 +9,7 @@ import { env } from '../env.js';
 import { ADMIN_ROLES, ROLES, type Role } from '../../shared/config.js';
 import { META_DEFAULT } from '../meta.js';
 import { getVapid, notifyUsers } from '../push.js';
-import { getSmtp, sendMail, SMTP_DEFAULT, smtpReady, type SmtpSettings } from '../mail.js';
+import { getSmtp, sendMail, smtpErrorText, SMTP_DEFAULT, smtpReady, type SmtpSettings } from '../mail.js';
 import { enqueueWA, FALLBACK_TEMPLATES, fonnteCheck, fonnteSend, getWASettings, renderTemplate, WA_DEFAULT, webhookUrl } from '../wa.js';
 
 export const router = Router();
@@ -431,7 +431,7 @@ settings.post(
     try {
       res.json(await fonnteCheck(token));
     } catch (e: any) {
-      throw new HttpError(502, 'Gagal menghubungi Fonnte: ' + e?.message);
+      throw new HttpError(400, 'Gagal menghubungi Fonnte: ' + e?.message);
     }
   }),
 );
@@ -492,7 +492,9 @@ settings.post(
         s,
       );
     } catch (e: any) {
-      throw new HttpError(502, 'Gagal mengirim: ' + (e?.response || e?.message || 'tidak diketahui'));
+      // 400 (bukan 5xx): proxy / Cloudflare bisa mengganti isi respons 502 sehingga pesan asli hilang
+      console.error('tes SMTP gagal:', e?.code, e?.response || e?.message);
+      throw new HttpError(400, 'Gagal mengirim: ' + smtpErrorText(e));
     }
     res.json({ ok: true, to });
   }),
