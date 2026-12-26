@@ -24,6 +24,7 @@ const ItemReport = lazy(() => import('./pages/reports/ItemReport'));
 const DailyReport = lazy(() => import('./pages/reports/DailyReport'));
 const DeclarationReport = lazy(() => import('./pages/reports/DeclarationReport'));
 const ModuleReport = lazy(() => import('./pages/reports/ModuleReport'));
+const ManagementReport = lazy(() => import('./pages/reports/ManagementReport'));
 const Monitor = lazy(() => import('./pages/reports/Monitor'));
 
 const APPROVERS: Role[] = ROLES.filter((r) => r !== 'ADMIN_CABANG');
@@ -104,6 +105,9 @@ export default function App() {
           <Route path="/expenses/daily-report" element={<DailyReport />} />
           <Route path="/expenses/reports" element={<DeclarationReport kind="expense" />} />
           <Route path="/reports" element={<Guard roles={ROLES.filter((r) => r !== 'ADH')}><DeclarationReport kind="cancel" /></Guard>} />
+          <Route path="/reports/branches" element={<Guard roles={HO_ROLES}><ManagementReport key="branches" report="branches" /></Guard>} />
+          <Route path="/reports/accounts" element={<Guard roles={HO_ROLES}><ManagementReport key="accounts" report="accounts" /></Guard>} />
+          <Route path="/reports/approvals" element={<Guard roles={HO_ROLES}><ManagementReport key="approvals" report="approvals" /></Guard>} />
           <Route path="/reports/workshop" element={<ModuleReport key="workshop" module="workshop" />} />
           <Route path="/reports/third-party" element={<ModuleReport key="third_party" module="third_party" />} />
           <Route path="/reports/cancel-invoice" element={<Guard roles={ROLES.filter((r) => !MODULES.cancel_invoice.deniedRoles?.includes(r))}><ModuleReport key="cancel_invoice" module="cancel_invoice" /></Guard>} />
