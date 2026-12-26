@@ -29,6 +29,9 @@ export const APP_PAGES: AppPage[] = [
   { path: '/submit', label: 'Cancel Invoice', group: 'Pengajuan' },
   { path: '/submit/new', label: 'Cancel Invoice: Form Baru', group: 'Pengajuan' },
 
+  { path: '/reports/branches', label: 'Rekap Bulanan Cabang', group: 'Laporan' },
+  { path: '/reports/accounts', label: 'Pengeluaran per Akun', group: 'Laporan' },
+  { path: '/reports/approvals', label: 'Kinerja Approval', group: 'Laporan' },
   { path: '/expenses/reports', label: 'Report Deklarasi', group: 'Laporan' },
   { path: '/expenses/item-report', label: 'Detail Item Bengkel', group: 'Laporan' },
   { path: '/expenses/daily-report', label: 'Laporan Harian', group: 'Laporan' },

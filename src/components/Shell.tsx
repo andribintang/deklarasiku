@@ -4,6 +4,9 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   BookOpen,
+  Building2,
+  Landmark,
+  Timer,
   ClipboardCheck,
   FileText,
   Home,
@@ -124,6 +127,9 @@ const MENU: { group: string; items: MenuItem[] }[] = [
   {
     group: 'Laporan',
     items: [
+      { to: '/reports/branches', label: 'Rekap Bulanan Cabang', icon: Building2, roles: HO_ROLES },
+      { to: '/reports/accounts', label: 'Pengeluaran per Akun', icon: Landmark, roles: HO_ROLES },
+      { to: '/reports/approvals', label: 'Kinerja Approval', icon: Timer, roles: HO_ROLES },
       { to: '/expenses/reports', label: 'Report Deklarasi', icon: BarChart3 },
       { to: '/expenses/item-report', label: 'Detail Item Bengkel', icon: FileText },
       { to: '/expenses/daily-report', label: 'Laporan Harian', icon: FileText },

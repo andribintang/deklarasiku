@@ -5,6 +5,7 @@ import { ah, branchScope, HttpError, requireAuth, type AuthUser } from '../auth.
 import { exec, one, parseJson, pool, q } from '../db.js';
 import { syncMediatorFromDoc } from './mediators.js';
 import {
+  AUTO_APPROVE_NOTES,
   actionableSteps,
   approveAsLabels,
   docStatusLabel,
@@ -260,7 +261,7 @@ async function afterSubmit(
       'APPROVE',
       plan.first,
       plan.status,
-      m.autoSubmitApprove ? 'Diajukan: langsung masuk approval paralel' : 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel',
+      m.autoSubmitApprove ? AUTO_APPROVE_NOTES.submit : AUTO_APPROVE_NOTES.kabeng,
     );
     if (plan.status === 'FINISH') await exec(`UPDATE ${m.table} SET finished_at = NOW() WHERE id = ?`, [docId]);
   }

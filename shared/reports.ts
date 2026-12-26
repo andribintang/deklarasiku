@@ -11,8 +11,9 @@ export const MIN_CAPAIAN = 80;
 /** Kategori pengeluaran bengkel yang naik lebih dari angka ini (%) dibanding periode sebelumnya masuk Perlu Perhatian */
 export const MAX_KENAIKAN = 25;
 
-type Row = Record<string, any>;
-export type Fmt = 'text' | 'money' | 'number' | 'percent' | 'date';
+export type Row = Record<string, any>;
+/** duration = lama dalam jam; month = tanggal apa pun di bulan itu */
+export type Fmt = 'text' | 'money' | 'number' | 'percent' | 'date' | 'month' | 'duration';
 export interface ReportCol {
   key: string;
   label: string;
@@ -53,20 +54,20 @@ export const PROMO_SEGERA_BERAKHIR = 7;
 /** Baris yang ikut dihitung ke total laporan. Tanpa filter status (ALL) hanya pengajuan Selesai. */
 export const countsInTotal = (row: Row, statusFilter = 'ALL') => statusFilter !== 'ALL' || row.status === 'FINISH';
 
-const n = (v: unknown) => {
+export const n = (v: unknown) => {
   const x = Number(v);
   return Number.isFinite(x) ? x : 0;
 };
-const t = (v: unknown) => String(v ?? '').trim();
-const r2 = (x: number) => Math.round(x * 100) / 100;
-const sum = (rows: Row[], f: string | ((r: Row) => unknown)) => r2(rows.reduce((s, r) => s + n(typeof f === 'string' ? r[f] : f(r)), 0));
-const pct = (a: number, b: number) => (b ? r2((a / b) * 100) : null);
-const ratio = (a: number, b: number) => (b ? r2(a / b) : null);
-const isWaiting = (r: Row) => String(r.status).startsWith('WAITING');
-const isDone = (r: Row) => r.status === 'FINISH';
+export const t = (v: unknown) => String(v ?? '').trim();
+export const r2 = (x: number) => Math.round(x * 100) / 100;
+export const sum = (rows: Row[], f: string | ((r: Row) => unknown)) => r2(rows.reduce((s, r) => s + n(typeof f === 'string' ? r[f] : f(r)), 0));
+export const pct = (a: number, b: number) => (b ? r2((a / b) * 100) : null);
+export const ratio = (a: number, b: number) => (b ? r2(a / b) : null);
+export const isWaiting = (r: Row) => String(r.status).startsWith('WAITING');
+export const isDone = (r: Row) => r.status === 'FINISH';
 const normPlat = (v: unknown) => t(v).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-function groupBy(rows: Row[], key: (r: Row) => string): Row[][] {
+export function groupBy(rows: Row[], key: (r: Row) => string): Row[][] {
   const m = new Map<string, Row[]>();
   for (const r of rows) {
     const k = key(r);
@@ -87,17 +88,18 @@ function join({ docs, items }: ReportData): Row[] {
   });
 }
 
-const DOC_COLS: ReportCol[] = [
+export const DOC_COLS: ReportCol[] = [
   { key: 'tanggal', label: 'Tanggal', fmt: 'date' },
   { key: 'no_dokumen', label: 'No. Pengajuan' },
   { key: 'cabang_name', label: 'Cabang' },
 ];
-const STATUS_COL: ReportCol = { key: 'status', label: 'Status' };
+export const STATUS_COL: ReportCol = { key: 'status', label: 'Status' };
 const ATTENTION_COLS: ReportCol[] = [{ key: 'masalah', label: 'Masalah' }, { key: 'keterangan', label: 'Keterangan' }, ...DOC_COLS, STATUS_COL];
 
-const attentionSheet = (rows: Row[]): ReportSheet => ({ key: 'attention', title: 'Perlu Perhatian', cols: ATTENTION_COLS, rows });
-const flag = (r: Row, masalah: string, keterangan: string): Row => ({
+export const attentionSheet = (rows: Row[]): ReportSheet => ({ key: 'attention', title: 'Perlu Perhatian', cols: ATTENTION_COLS, rows });
+export const flag = (r: Row, masalah: string, keterangan: string): Row => ({
   doc_id: r.doc_id ?? r.id,
+  module: r.module,
   no_dokumen: r.no_dokumen,
   tanggal: r.tanggal ?? r.tanggal_dokumen,
   cabang_name: r.cabang_name,
@@ -106,7 +108,7 @@ const flag = (r: Row, masalah: string, keterangan: string): Row => ({
   masalah,
   keterangan,
 });
-const rp = (v: unknown) => `Rp ${n(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
+export const rp = (v: unknown) => `Rp ${n(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
 const docCount = (rows: Row[]) => new Set(rows.map((r) => r.doc_id)).size;
 const waitingOf = (rows: Row[], f: string) => ({ docs: docCount(rows), total: sum(rows, f) });
 

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CheckCircle2, Eye, EyeOff, Loader2, X, XCircle } from 'lucide-react';
 import { cn, statusLabel } from '../lib/utils';
 
@@ -192,8 +192,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setList((l) => [...l, { id, type, text }]);
     setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), 4500);
   }, []);
+  // Harus stabil: dipakai sebagai dependensi useEffect pemuat data, agar pesan galat tidak memicu muat ulang terus-menerus
+  const value = useMemo(() => ({ success: (t: string) => push('success', t), error: (t: string) => push('error', t) }), [push]);
   return (
-    <ToastCtx.Provider value={{ success: (t) => push('success', t), error: (t) => push('error', t) }}>
+    <ToastCtx.Provider value={value}>
       {children}
       <div className="no-print fixed inset-x-3 top-[calc(env(safe-area-inset-top)+12px)] z-[60] flex flex-col gap-2 sm:inset-x-auto sm:right-3 sm:top-3 sm:w-80">
         {list.map((t) => (

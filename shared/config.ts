@@ -1065,6 +1065,12 @@ export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
 
 export const ROLLBACK_MAX_DAYS = 15;
 
+/** Catatan riwayat untuk persetujuan tahap pertama yang dibuat sistem saat pengajuan dikirim (bukan keputusan approver) */
+export const AUTO_APPROVE_NOTES = {
+  submit: 'Diajukan: langsung masuk approval paralel',
+  kabeng: 'Disetujui otomatis: pengajuan dibuat oleh Kepala Bengkel',
+};
+
 /** Sumber data untuk field lookup (autocomplete) */
 export const LOOKUPS: Record<
   LookupKey,
