@@ -32,6 +32,9 @@ export const APP_PAGES: AppPage[] = [
   { path: '/expenses/reports', label: 'Report Deklarasi', group: 'Laporan' },
   { path: '/expenses/item-report', label: 'Detail Item Bengkel', group: 'Laporan' },
   { path: '/expenses/daily-report', label: 'Laporan Harian', group: 'Laporan' },
+  { path: '/reports/sparepart', label: 'Laporan Spare Part', group: 'Laporan' },
+  { path: '/reports/mediator', label: 'Laporan Fee Mediator', group: 'Laporan' },
+  { path: '/reports/service-activity', label: 'Laporan Kegiatan Servis', group: 'Laporan' },
   { path: '/reports', label: 'Report Cancel Invoice', group: 'Laporan' },
 
   { path: '/expenses/master-items', label: 'Master Item', group: 'Master Data' },

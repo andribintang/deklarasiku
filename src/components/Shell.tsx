@@ -127,6 +127,9 @@ const MENU: { group: string; items: MenuItem[] }[] = [
       { to: '/expenses/reports', label: 'Report Deklarasi', icon: BarChart3 },
       { to: '/expenses/item-report', label: 'Detail Item Bengkel', icon: FileText },
       { to: '/expenses/daily-report', label: 'Laporan Harian', icon: FileText },
+      { to: '/reports/sparepart', label: 'Laporan Spare Part', icon: Package },
+      { to: '/reports/mediator', label: 'Laporan Fee Mediator', icon: HandCoins },
+      { to: '/reports/service-activity', label: 'Laporan Kegiatan Servis', icon: CalendarCheck },
       { to: '/reports', label: 'Report Cancel Invoice', icon: FileText, roles: ROLES.filter((r) => r !== 'ADH') },
     ],
   },
@@ -389,7 +392,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                   <NavLink
                     key={i.to}
                     to={i.to}
-                    end={i.to === '/'}
+                    end={i.to === '/' || i.to === '/reports'}
                     title={mini ? i.label + (n ? ` (${n})` : '') : undefined}
                     className={({ isActive }) =>
                       cn(

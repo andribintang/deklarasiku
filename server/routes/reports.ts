@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { ah, branchScope, HttpError, requireAuth } from '../auth.js';
 import { parseJson, q } from '../db.js';
 import { docStatusLabel, findStep, MODULE_LIST, MODULES, PARALLEL_STATUS, waitingLabels, type ModuleKey, type Role } from '../../shared/config.js';
+import { REPORT_MODULES, type ReportModule } from '../../shared/reports.js';
 import { actionRequired } from './transactions.js';
 
 export const router = Router();
@@ -234,6 +235,55 @@ router.get(
       delete r.parallel_approvals;
     }
     res.json(rows);
+  }),
+);
+
+/** Boleh melihat rekening mediator di laporan (Daftar Transfer) */
+const BANK_ROLES: Role[] = ['FINANCE_MANAGER', 'SUPER_ADMIN'];
+const HEADER_KATEGORI = 'LEFT JOIN incentive_categories k ON k.id = t.kategori_insentif_id';
+
+/** Data laporan per modul: pengajuan (tanpa draft & ditolak) + itemnya. Rekap dihitung di shared/reports.ts */
+router.get(
+  '/module/:module',
+  ah(async (req, res) => {
+    if (!REPORT_MODULES.includes(req.params.module as ReportModule)) throw new HttpError(404, 'Laporan tidak ditemukan');
+    const m = MODULES[req.params.module as ReportModule];
+    const { from, to, cabang_id } = req.query;
+    const f = filters({ user: req.user, query: { from, to, cabang_id } }, m);
+    const where = `${f.where} AND t.status <> 'REJECTED'`;
+    const isMediator = m.key === 'mediator';
+    const [docs, items] = await Promise.all([
+      q<any>(
+        `SELECT t.*, c.name AS cabang_name, c.adh_approval_active ${isMediator ? ', k.name AS nama_kategori' : ''}
+         FROM ${m.table} t LEFT JOIN cabang c ON c.id = t.cabang_id ${isMediator ? HEADER_KATEGORI : ''}
+         WHERE ${where} ORDER BY t.\`${m.dateField}\` DESC, t.id DESC`,
+        f.params,
+      ),
+      q<any>(
+        `SELECT i.* ${m.key === 'service_activity' ? ', k.nama_kategori' : ''}
+         FROM ${m.itemsTable} i JOIN ${m.table} t ON t.id = i.parent_id
+         ${m.key === 'service_activity' ? 'LEFT JOIN expense_categories k ON k.id = i.kategori_id' : ''}
+         WHERE ${where} ORDER BY t.\`${m.dateField}\` DESC, t.id DESC, i.sort_order, i.id`,
+        f.params,
+      ),
+    ]);
+    const showBank = BANK_ROLES.includes(req.user!.role);
+    const fields = m.headerFields.filter((x) => x.type !== 'file' && (showBank || !x.name.startsWith('bank_'))).map((x) => x.name);
+    res.json({
+      items,
+      docs: docs.map((d) => ({
+        id: d.id,
+        cabang_id: d.cabang_id,
+        cabang_name: d.cabang_name,
+        status: d.status,
+        status_label: docStatusLabel(m, { ...d, parallel_approvals: parseJson<string[]>(d.parallel_approvals, []) }),
+        finished_at: d.finished_at,
+        no_dokumen: d[m.numberField],
+        tanggal_dokumen: d[m.dateField],
+        ...Object.fromEntries(fields.map((k) => [k, d[k]])),
+        ...(isMediator ? { nama_kategori: d.nama_kategori, rekening_lengkap: d.bank_name && d.bank_account_no && d.bank_account_name ? 1 : 0 } : {}),
+      })),
+    });
   }),
 );
 

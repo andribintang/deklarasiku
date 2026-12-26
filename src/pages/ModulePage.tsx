@@ -16,11 +16,13 @@ export function Filters({
   value,
   onChange,
   showStatus = true,
+  showSearch = true,
   extra,
 }: {
   value: Record<string, string>;
   onChange: (v: Record<string, string>) => void;
   showStatus?: boolean;
+  showSearch?: boolean;
   extra?: React.ReactNode;
 }) {
   const { user } = useAuth();
@@ -50,10 +52,12 @@ export function Filters({
           {cabang.filter((c) => !user || !isBranchRole(user.role) || user.cabang_ids.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       )}
-      <div className="relative col-span-2 md:col-span-1">
-        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-        <input className="input pl-8" placeholder="Cari..." value={value.search || ''} onChange={(e) => set('search', e.target.value)} />
-      </div>
+      {showSearch && (
+        <div className="relative col-span-2 md:col-span-1">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+          <input className="input pl-8" placeholder="Cari..." value={value.search || ''} onChange={(e) => set('search', e.target.value)} />
+        </div>
+      )}
       {extra}
     </div>
   );

@@ -7,6 +7,7 @@ import { Filters, filterParams } from '../ModulePage';
 import { useCabangList } from '../../components/DocForm';
 import { Button, Empty, Modal, PageHeader, Spinner } from '../../components/ui';
 import { STATUS_LABELS } from '../../../shared/config';
+import { countsInTotal } from '../../../shared/reports';
 
 const COLS = [
   { key: 'tanggal', label: 'Tanggal' }, { key: 'jenis', label: 'Jenis' }, { key: 'cabang_name', label: 'Cabang' }, { key: 'no_pengajuan', label: 'No. Pengajuan' },
@@ -14,6 +15,20 @@ const COLS = [
   { key: 'qty', label: 'Qty' }, { key: 'harga', label: 'Harga' }, { key: 'total', label: 'Total' }, { key: 'catatan', label: 'Catatan' },
   { key: 'status', label: 'Status', get: (r: any) => statusLabel(r.status, r.status_label) },
 ];
+
+/** Ringkasan sekumpulan item: total yang dihitung (Selesai, atau sesuai filter status) & yang masih menunggu approval. */
+function summarize(list: any[], status: string) {
+  const ok = list.filter((x) => x.is_approved);
+  const counted = ok.filter((x) => countsInTotal(x, status));
+  const sum = (rows: any[]) => rows.reduce((s, x) => s + Number(x.total), 0);
+  return {
+    n: counted.length,
+    bengkel: sum(counted.filter((x) => x.jenis === 'BENGKEL')),
+    pihak3: sum(counted.filter((x) => x.jenis === 'PIHAK KE-3')),
+    total: sum(counted),
+    waiting: status === 'ALL' ? sum(ok.filter((x) => String(x.status).startsWith('WAITING'))) : 0,
+  };
+}
 
 export default function DailyReport() {
   const cabang = useCabangList();
@@ -40,35 +55,36 @@ export default function DailyReport() {
     const good = r.data.filter((x: any) => x.is_approved);
     exportExcel(`Laporan_Harian_${p.from || 'semua'}_${p.to || ''}`, [
       { name: 'Detail', columns: COLS, rows: good },
-      { name: 'Rekap Harian', columns: [{ key: 'tanggal', label: 'Tanggal' }, { key: 'n', label: 'Jumlah Item' }, { key: 'total', label: 'Total' }],
-        rows: Object.values(good.reduce((a: any, x: any) => { const k = String(x.tanggal).slice(0, 10); a[k] ||= { tanggal: k, n: 0, total: 0 }; a[k].n++; a[k].total += Number(x.total); return a; }, {})) },
+      { name: 'Rekap Harian', columns: [{ key: 'tanggal', label: 'Tanggal' }, { key: 'n', label: 'Jumlah Item' }, { key: 'total', label: exp!.status === 'ALL' ? 'Total Selesai' : 'Total' }, ...(exp!.status === 'ALL' ? [{ key: 'waiting', label: 'Masih Menunggu' }] : [])],
+        rows: [...new Set<string>(good.map((x: any) => String(x.tanggal).slice(0, 10)))].map((tanggal) => ({ tanggal, ...summarize(good.filter((x: any) => String(x.tanggal).slice(0, 10) === tanggal), exp!.status) })) },
     ]);
     setExp(null);
   };
 
   return (
     <div>
-      <PageHeader title="Laporan Harian Pengeluaran" subtitle="Gabungan Deklarasi Bengkel & Jasa Pihak Ke-3"
+      <PageHeader title="Laporan Harian Pengeluaran" subtitle={`Gabungan Deklarasi Bengkel & Jasa Pihak Ke-3${f.status === 'ALL' ? ' • Total hanya menghitung pengajuan Selesai' : ''}`}
         actions={<Button variant="secondary" onClick={() => setExp({ period: f.period, from: f.from || '', to: f.to || '', cabang_id: f.cabang_id, status: f.status })}><Download className="h-4 w-4" /> Export Excel</Button>} />
       <Filters value={f} onChange={setF} />
       <div className="card max-h-[70vh] overflow-auto">
         {!rows ? <Spinner /> : !days.length ? <Empty /> : (
           <table className="tbl">
-            <thead><tr><th /><th>Tanggal</th><th>Jumlah Item</th><th className="text-right">Bengkel</th><th className="text-right">Pihak Ke-3</th><th className="text-right">Total</th></tr></thead>
+            <thead><tr><th /><th>Tanggal</th><th>Jumlah Item</th><th className="text-right">Bengkel</th><th className="text-right">Pihak Ke-3</th><th className="text-right">Total</th><th className="text-right">Menunggu</th></tr></thead>
             <tbody>
               {days.map(([d, list]) => {
-                const ok = list.filter((x) => x.is_approved);
-                const sum = (j?: string) => ok.filter((x) => !j || x.jenis === j).reduce((s, x) => s + Number(x.total), 0);
+                const s = summarize(list, f.status);
                 return (
                   <Fragment key={d}>
                     <tr className="cursor-pointer font-medium" onClick={() => setOpen({ ...open, [d]: !open[d] })}>
                       <td>{open[d] ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
-                      <td>{formatDate(d)}</td><td>{list.length}</td>
-                      <td className="text-right">{formatCurrency(sum('BENGKEL'))}</td><td className="text-right">{formatCurrency(sum('PIHAK KE-3'))}</td><td className="text-right font-bold">{formatCurrency(sum())}</td>
+                      <td>{formatDate(d)}</td><td>{s.n}</td>
+                      <td className="text-right">{formatCurrency(s.bengkel)}</td><td className="text-right">{formatCurrency(s.pihak3)}</td><td className="text-right font-bold">{formatCurrency(s.total)}</td>
+                      <td className="text-right text-amber-700 dark:text-amber-400">{s.waiting ? formatCurrency(s.waiting) : '-'}</td>
                     </tr>
                     {open[d] && list.map((x, i) => (
-                      <tr key={d + i} className={`bg-slate-50 text-xs dark:bg-slate-800/30 ${x.is_approved ? '' : 'line-through opacity-50'}`}>
+                      <tr key={d + i} className={`bg-slate-50 text-xs dark:bg-slate-800/30 ${x.is_approved && x.status !== 'REJECTED' ? '' : 'line-through opacity-50'}`}>
                         <td /><td>{x.jenis}</td><td>{x.no_pengajuan} • {x.cabang_name}</td><td colSpan={2}>{x.item} {x.nama_vendor ? `(${x.nama_vendor})` : ''} — {x.nama_kategori} {x.catatan ? `• ${x.catatan}` : ''}</td><td className="text-right">{formatCurrency(x.total)}</td>
+                        <td className="text-right">{statusLabel(x.status, x.status_label)}</td>
                       </tr>
                     ))}
                   </Fragment>
@@ -77,12 +93,12 @@ export default function DailyReport() {
             </tbody>
             <tfoot>
               {(() => {
-                const ok = days.flatMap(([, l]) => l).filter((x) => x.is_approved);
-                const sum = (j?: string) => ok.filter((x) => !j || x.jenis === j).reduce((s, x) => s + Number(x.total), 0);
+                const s = summarize(rows, f.status);
                 return (
                   <tr>
-                    <td /><td>Total ({days.length} hari)</td><td>{days.reduce((n, [, l]) => n + l.length, 0)}</td>
-                    <td className="whitespace-nowrap text-right">{formatCurrency(sum('BENGKEL'))}</td><td className="whitespace-nowrap text-right">{formatCurrency(sum('PIHAK KE-3'))}</td><td className="whitespace-nowrap text-right">{formatCurrency(sum())}</td>
+                    <td /><td>Total ({days.length} hari)</td><td>{s.n}</td>
+                    <td className="whitespace-nowrap text-right">{formatCurrency(s.bengkel)}</td><td className="whitespace-nowrap text-right">{formatCurrency(s.pihak3)}</td><td className="whitespace-nowrap text-right">{formatCurrency(s.total)}</td>
+                    <td className="whitespace-nowrap text-right text-amber-700 dark:text-amber-400">{s.waiting ? formatCurrency(s.waiting) : '-'}</td>
                   </tr>
                 );
               })()}

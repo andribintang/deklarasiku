@@ -7,6 +7,8 @@ import { Filters, filterParams } from '../ModulePage';
 import { Button, PageHeader, StatusBadge } from '../../components/ui';
 import DataTable from '../../components/DataTable';
 import { useLookup } from '../../components/FieldInput';
+import { countsInTotal } from '../../../shared/reports';
+import { totalText } from './totals';
 
 export default function ItemReport() {
   const [f, setF] = useState<Record<string, string>>({ period: 'THIS_MONTH', status: 'ALL', cabang_id: 'ALL' });
@@ -18,7 +20,7 @@ export default function ItemReport() {
     const t = setTimeout(() => api.get('/reports/items/workshop', { params: { ...filterParams(f), kategori_id: kat || undefined } }).then((r) => setRows(r.data)), 300);
     return () => clearTimeout(t);
   }, [f, kat]);
-  const total = (rows || []).filter((r) => r.is_approved).reduce((s, r) => s + Number(r.subtotal), 0);
+  const counted = (r: any) => !!r.is_approved && countsInTotal(r, f.status);
   const cols = [
     { key: 'doc_date', label: 'Tgl Deklarasi' }, { key: 'doc_number', label: 'No. Pengajuan' }, { key: 'cabang_name', label: 'Cabang' },
     { key: 'tanggal_transaksi', label: 'Tgl Transaksi' }, { key: 'item_keterangan', label: 'Item' }, { key: 'nama_kategori', label: 'Kategori' },
@@ -28,7 +30,7 @@ export default function ItemReport() {
   ];
   return (
     <div>
-      <PageHeader title="Laporan Detail Item Bengkel" subtitle={rows ? `${rows.length} item • Total disetujui ${formatCurrency(total)}` : ''}
+      <PageHeader title="Laporan Detail Item Bengkel" subtitle={rows ? `${rows.length} item • ${totalText(rows.filter((r) => r.is_approved), 'subtotal', f.status)}` : ''}
         actions={<Button variant="secondary" onClick={() => exportExcel('Detail_Item_Bengkel', [{ name: 'Detail Item', columns: cols, rows: rows || [] }])}><Download className="h-4 w-4" /> Excel Lengkap</Button>} />
       <Filters value={f} onChange={setF} extra={
         <select className="input" value={kat} onChange={(e) => setKat(e.target.value)}>
@@ -40,7 +42,9 @@ export default function ItemReport() {
         rows={rows}
         rowKey={(r) => r.id}
         exportName="Detail_Item_Bengkel"
-        rowClassName={(r) => (r.is_approved ? undefined : 'opacity-50 [&_td]:line-through')}
+        totalFilter={counted}
+        totalLabel={f.status === 'ALL' ? 'Total Selesai' : 'Total'}
+        rowClassName={(r) => (r.is_approved && r.status !== 'REJECTED' ? undefined : 'opacity-50 [&_td]:line-through')}
         columns={[
           { key: 'doc_date', header: 'Tgl Deklarasi', render: (r) => <span className="whitespace-nowrap">{formatDate(r.doc_date)}</span> },
           { key: 'doc_number', header: 'No. Pengajuan', className: 'whitespace-nowrap font-medium text-brand-700' },
