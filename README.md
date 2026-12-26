@@ -83,6 +83,8 @@ curl -fsSL https://raw.githubusercontent.com/andribintang/deklarasiku/main/deplo
 curl -fsSL https://raw.githubusercontent.com/andribintang/deklarasiku/main/deploy/install.sh | DOMAIN=approval.domainanda.com EMAIL=admin@domainanda.com bash
 ```
 
+Perintah `curl` di atas hanya berlaku selama repo publik. Untuk repo privat, lihat [deploy/AUTO-DEPLOY.md](deploy/AUTO-DEPLOY.md#menjadikan-repo-privat).
+
 Skrip memasang Nginx, MySQL, Node.js 20, PM2, membuat database + `.env` (password & JWT secret acak), build, migrasi, seed, firewall, backup harian, lalu menampilkan URL dan password super admin. Jalankan ulang skrip yang sama untuk update ke versi terbaru.
 
 ## Deploy ke VPS manual (Ubuntu 22.04/24.04, tanpa panel)
