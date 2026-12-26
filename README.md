@@ -8,7 +8,7 @@ Versi ini adalah implementasi ulang blueprint (React + Firebase) memakai **MySQL
 
 | Lapisan | Teknologi |
 | --- | --- |
-| Frontend | React 19, TypeScript, Vite 6, Tailwind CSS v4, React Router v7, Recharts, SheetJS (xlsx), Fuse.js, react-signature-canvas |
+| Frontend | React 19, TypeScript, Vite 6, Tailwind CSS v4, React Router v7, Recharts, ExcelJS, Fuse.js, react-signature-canvas |
 | Backend | Node.js 20+, Express 4, mysql2, JWT + bcrypt, multer (upload) |
 | Database | MySQL 8 / MariaDB 10.6+ |
 | Notifikasi | Fonnte WhatsApp Gateway, antrean tersimpan di tabel `wa_queue` dengan jeda kirim |
@@ -71,7 +71,7 @@ Tahap di dalam `[ ]` berjalan **paralel** setelah Kepala Bengkel menyetujui (sta
    npm run db:migrate
    npm run db:seed
    ```
-5. `npm run dev` lalu buka http://localhost:3000 dan login `superadmin@bintangmotor.local` / `admin123` (segera ganti password di menu Profil).
+5. `npm run dev` lalu buka http://localhost:3000 dan login `superadmin@bintangmotor.local` / `admin123` (aplikasi langsung meminta password baru).
 
 ## Deploy ke VPS — cara cepat (satu perintah)
 
