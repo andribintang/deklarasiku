@@ -221,6 +221,7 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       'Nomor pengajuan berformat INC-KODECABANG-TANGGAL-4 digit acak.',
       'No. Invoice tidak boleh ganda, baik di dalam form maupun di pengajuan Fee Mediator lain yang belum ditolak. Jika ganda, sistem menampilkan daftar konflik beserta nomor pengajuannya. Hapus atau ganti baris tersebut.',
       'Grand Total Fee = jumlah unit yang disetujui × Fee Per Unit.',
+      'Setelah pengajuan Selesai dan fee dibayarkan, isi Tanggal Bayar di detail pengajuan. Bisa diisi Admin Cabang, Admin HO, atau Finance.',
     ],
     print: (
       <>

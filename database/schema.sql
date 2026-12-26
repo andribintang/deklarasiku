@@ -430,6 +430,7 @@ CREATE TABLE IF NOT EXISTS external_incentives (
   `ktp_url` VARCHAR(500) NULL,
   `total_unit` DECIMAL(12,2) NULL,
   `grand_total` DECIMAL(15,2) NULL,
+  `tanggal_bayar` DATE NULL,
   parallel_approvals JSON NULL,
   rejection_reason TEXT NULL,
   revision_notes TEXT NULL,

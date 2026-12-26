@@ -321,6 +321,9 @@ const d10 = (v: unknown) => String(v ?? '').slice(0, 10);
 /** Promo sudah disetujui dan masa berlakunya lewat (mulai besoknya, WIB): Actual UE wajib diisi cabang. */
 export const promoEnded = (d: Record<string, any>) => d.status === 'FINISH' && !!d10(d.berlaku_selesai) && d10(d.berlaku_selesai) < todayWIB();
 
+/** Role yang boleh mencatat tanggal bayar Fee Mediator (Admin Cabang hanya cabangnya; Super Admin untuk koreksi) */
+export const PAYMENT_ROLES: Role[] = ['FINANCE_MANAGER', 'HO_ADMIN', 'ADMIN_CABANG', 'SUPER_ADMIN'];
+
 /** Field `postApproval` yang seharusnya sudah diisi tetapi masih kosong (nilai 0 dianggap terisi). */
 export const postApprovalMissing = (f: Pick<Field, 'postApproval' | 'dueWhen' | 'name'>, d: Record<string, any>) =>
   !!f.postApproval && d.status === 'FINISH' && !txt(d[f.name]) && (!f.dueWhen || f.dueWhen(d));
@@ -568,6 +571,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'ktp_url', label: 'Foto KTP/SIM', type: 'file' },
       { name: 'total_unit', label: 'Total Referensi (Unit)', type: 'number', computed: true, list: true },
       { name: 'grand_total', label: 'Grand Total Fee', type: 'money', computed: true, list: true },
+      { name: 'tanggal_bayar', label: 'Tanggal Bayar', type: 'date', computed: true, postApproval: true, list: true },
     ],
     itemTitle: 'Rincian Unit Referensi',
     itemFields: [

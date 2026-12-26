@@ -6,6 +6,7 @@ import { exec, one, parseJson, pool, q } from '../db.js';
 import { syncMediatorFromDoc } from './mediators.js';
 import {
   AUTO_APPROVE_NOTES,
+  PAYMENT_ROLES,
   actionableSteps,
   approveAsLabels,
   docStatusLabel,
@@ -674,7 +675,7 @@ router.get(
     historyStatusLabels(m, doc, logs).forEach((label, i) => (logs[i].status_label = label));
     const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
     const step = findStep(m, doc.status);
-    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT'].includes(l.action)).at(-1);
+    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT', 'PAYMENT'].includes(l.action)).at(-1);
     const mode = await editMode(m, doc, user);
     const daysSince = lastAction ? (Date.now() - new Date(lastAction.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000 : 999;
     res.json({
@@ -700,6 +701,7 @@ router.get(
           doc.status === 'FINISH' &&
           (doc.submitted_by === user.id || ['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role)),
         canSetGoodReceived: m.key === 'sparepart_stock' && canSetGoodReceived(doc, user),
+        canSetPayment: m.key === 'mediator' && doc.status === 'FINISH' && canSetPayment(doc, user),
         canSetPromoResult: m.key === 'promo' && promoEnded(doc) && canSetPromoResult(doc, user),
       },
     });
@@ -1152,7 +1154,7 @@ router.post(
     }
 
     const last = await one<any>(
-      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT') AND status_to = ? ORDER BY id DESC LIMIT 1",
+      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT', 'PAYMENT') AND status_to = ? ORDER BY id DESC LIMIT 1",
       [m.key, doc.id, doc.status],
     );
     if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
@@ -1258,6 +1260,35 @@ router.post(
     if (ue === old) return res.json({ ok: true });
     await exec('UPDATE workshop_promos SET actual_ue = ? WHERE id = ?', [ue, doc.id]);
     await log(m, doc.id, user, 'PROMO_RESULT', doc.status, doc.status, old === null ? `Actual UE: ${ue} unit` : `Actual UE: ${old} → ${ue} unit`);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------------ Tanggal bayar (fee mediator)
+const canSetPayment = (doc: any, user: AuthUser) =>
+  PAYMENT_ROLES.includes(user.role) && (!isBranchRole(user.role) || user.cabang_ids.includes(Number(doc.cabang_id)));
+
+router.post(
+  '/mediator/:id/payment',
+  ah(async (req, res) => {
+    const m = MODULES.mediator;
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canSetPayment(doc, user)) throw new HttpError(403, 'Tanggal bayar hanya dapat diisi oleh Finance, Admin HO, atau Admin Cabang dari cabang pengajuan ini');
+    if (doc.status !== 'FINISH') throw new HttpError(400, 'Tanggal bayar hanya bisa diisi setelah pengajuan disetujui');
+    const old = String(doc.tanggal_bayar || '').slice(0, 10);
+    const raw = String(req.body?.tanggal_bayar ?? '').trim();
+    // Dikosongkan = membatalkan tanggal yang salah isi
+    if (!raw && !old) throw new HttpError(400, 'Tanggal bayar wajib diisi');
+    if (raw) {
+      const d = new Date(`${raw}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) throw new HttpError(400, 'Tanggal bayar tidak valid');
+      if (raw > todayWIB()) throw new HttpError(400, 'Tanggal bayar tidak boleh lewat dari hari ini');
+      if (raw < String(doc.tanggal || '').slice(0, 10)) throw new HttpError(400, 'Tanggal bayar tidak boleh sebelum tanggal pengajuan');
+    }
+    if (raw === old) return res.json({ ok: true });
+    await exec('UPDATE external_incentives SET tanggal_bayar = ? WHERE id = ?', [raw || null, doc.id]);
+    await log(m, doc.id, user, 'PAYMENT', doc.status, doc.status, !raw ? `Tanggal bayar ${tgl(old)} dihapus` : old ? `Tanggal bayar: ${tgl(old)} → ${tgl(raw)}` : `Tanggal bayar: ${tgl(raw)}`);
     res.json({ ok: true });
   }),
 );

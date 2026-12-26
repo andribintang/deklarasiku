@@ -500,6 +500,9 @@ function mediator(data: ReportData, method: string): ReportResult {
       metode: it.doc.payment_method || 'TRANSFER',
       transfer: it.doc.payment_method === 'CASH' ? 0 : n(it.nominal_fee),
       cash: it.doc.payment_method === 'CASH' ? n(it.nominal_fee) : 0,
+      tanggal_bayar: it.doc.tanggal_bayar,
+      dibayar: it.doc.tanggal_bayar ? n(it.nominal_fee) : 0,
+      belum: it.doc.tanggal_bayar ? 0 : n(it.nominal_fee),
     }))
     .filter((it) => !method || it.metode === method);
   const done = all.filter(isDone);
@@ -510,6 +513,8 @@ function mediator(data: ReportData, method: string): ReportResult {
       fee: sum(g, 'nominal_fee'),
       transfer: sum(g, 'transfer'),
       cash: sum(g, 'cash'),
+      dibayar: sum(g, 'dibayar'),
+      belum: sum(g, 'belum'),
       rata: ratio(sum(g, 'nominal_fee'), g.length),
     }))
     .sort((a, b) => b.fee - a.fee);
@@ -529,7 +534,21 @@ function mediator(data: ReportData, method: string): ReportResult {
       bank_account_no: g[0].doc.bank_account_no,
       bank_account_name: g[0].doc.bank_account_name,
       nominal: sum(g, 'nominal_fee'),
+      tanggal_bayar: g[0].tanggal_bayar,
     }));
+  const belumDibayar = byDoc
+    .filter((g) => isDone(g[0]) && !g[0].tanggal_bayar)
+    .map((g): Row => ({
+      doc_id: g[0].doc_id,
+      no_dokumen: g[0].no_dokumen,
+      cabang_name: g[0].cabang_name,
+      mediator: g[0].mediator,
+      metode: g[0].metode,
+      tanggal_selesai: g[0].doc.finished_at,
+      umur: g[0].doc.finished_at ? daysBetween(d10(g[0].doc.finished_at), todayWIB()) : null,
+      nominal: sum(g, 'nominal_fee'),
+    }))
+    .sort((a, b) => n(b.umur) - n(a.umur));
 
   const attention: Row[] = [];
   for (const [x] of byDoc) {
@@ -544,16 +563,32 @@ function mediator(data: ReportData, method: string): ReportResult {
     {
       key: 'rekap',
       title: 'Rekap Mediator',
-      note: 'Selesai berarti sudah disetujui. Tanggal pembayaran belum dicatat di sistem.',
+      note: 'Sudah atau belum dibayar mengikuti isian Tanggal Bayar di detail pengajuan.',
       cols: [
         { key: 'mediator', label: 'Mediator' },
         { key: 'unit', label: 'Unit', fmt: 'number', total: 'sum' },
         { key: 'fee', label: 'Total Fee', fmt: 'money', total: 'sum' },
         { key: 'transfer', label: 'Transfer', fmt: 'money', total: 'sum' },
         { key: 'cash', label: 'Cash', fmt: 'money', total: 'sum' },
+        { key: 'dibayar', label: 'Sudah Dibayar', fmt: 'money', total: 'sum' },
+        { key: 'belum', label: 'Belum Dibayar', fmt: 'money', total: 'sum' },
         { key: 'rata', label: 'Rata-rata per Unit', fmt: 'money', total: (rows) => ratio(sum(rows, 'fee'), sum(rows, 'unit')) },
       ],
       rows: rekap,
+    },
+    {
+      key: 'belum',
+      title: 'Belum Dibayar',
+      cols: [
+        { key: 'no_dokumen', label: 'No. Pengajuan' },
+        { key: 'cabang_name', label: 'Cabang' },
+        { key: 'mediator', label: 'Mediator' },
+        { key: 'metode', label: 'Pembayaran' },
+        { key: 'tanggal_selesai', label: 'Tgl Disetujui', fmt: 'date' },
+        { key: 'umur', label: 'Umur (Hari)', fmt: 'number' },
+        { key: 'nominal', label: 'Nominal', fmt: 'money', total: 'sum' },
+      ],
+      rows: belumDibayar,
     },
   ];
   if (canSeeBank && method !== 'CASH')
@@ -569,6 +604,7 @@ function mediator(data: ReportData, method: string): ReportResult {
         { key: 'bank_account_no', label: 'No. Rekening' },
         { key: 'bank_account_name', label: 'Pemilik Rekening' },
         { key: 'nominal', label: 'Nominal', fmt: 'money', total: 'sum' },
+        { key: 'tanggal_bayar', label: 'Tanggal Bayar', fmt: 'date' },
       ],
       rows: transfers,
     });
@@ -577,8 +613,8 @@ function mediator(data: ReportData, method: string): ReportResult {
     kpis: [
       { label: 'Total fee', value: sum(done, 'nominal_fee'), fmt: 'money' },
       { label: 'Unit referensi', value: done.length, fmt: 'number' },
-      { label: 'Dibayar cash', value: sum(done, 'cash'), fmt: 'money' },
-      { label: 'Mediator', value: rekap.length, fmt: 'number' },
+      { label: 'Sudah dibayar', value: sum(done, 'dibayar'), fmt: 'money' },
+      { label: 'Belum dibayar', value: sum(done, 'belum'), fmt: 'money' },
     ],
     waiting: waitingOf(all.filter(isWaiting), 'nominal_fee'),
     sheets,
@@ -592,6 +628,7 @@ function mediator(data: ReportData, method: string): ReportResult {
         { key: 'plat_nomor', label: 'Plat Nomor' },
         { key: 'no_invoice', label: 'No. Invoice' },
         { key: 'metode', label: 'Pembayaran' },
+        { key: 'tanggal_bayar', label: 'Tanggal Bayar', fmt: 'date' },
         { key: 'nominal_fee', label: 'Nominal Fee', fmt: 'money', total: 'sum' },
         STATUS_COL,
       ],

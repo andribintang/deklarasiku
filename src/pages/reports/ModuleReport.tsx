@@ -27,11 +27,13 @@ const EXTRA_ALL: Record<ReportModule, string> = {
   sparepart_stock: 'Semua Sumber Barang',
   promo: 'Semua Kondisi',
 };
-type Basis = 'document' | 'finished' | 'active';
+type Basis = 'document' | 'finished' | 'active' | 'paid';
 /** Pilihan dasar tanggal untuk periode (pilihan pertama = default). Modul lain memakai tanggal pengajuan. */
 const BASIS: Partial<Record<ReportModule, { value: Basis; label: string }[]>> = {
   // Invoice lama bisa dibatalkan bulan ini
   cancel_invoice: [{ value: 'document', label: 'Tanggal Invoice' }, { value: 'finished', label: 'Tanggal Selesai' }],
+  // Untuk dicocokkan dengan buku kas/bank
+  mediator: [{ value: 'document', label: 'Tanggal Pengajuan' }, { value: 'paid', label: 'Tanggal Bayar' }],
   // Promo yang diajukan bulan lalu bisa masih berjalan bulan ini
   promo: [{ value: 'active', label: 'Masa Berlaku' }, { value: 'document', label: 'Tanggal Pengajuan' }],
 };
