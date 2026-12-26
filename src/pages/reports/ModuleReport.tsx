@@ -5,8 +5,8 @@ import { AlertTriangle, Clock, Download, Printer } from 'lucide-react';
 import { api, errMsg } from '../../lib/api';
 import { cn, formatCurrency, formatDate, formatNumber, PERIODS, statusLabel } from '../../lib/utils';
 import { exportExcel, type Col } from '../../lib/excel';
-import { MODULES } from '../../../shared/config';
-import { buildReport, cancelReasons, previousRange, sheetTotals, sparepartVendors, thirdPartyVendors, workshopCategories, type Fmt, type Kpi, type ReportCol, type ReportData, type ReportModule, type ReportSheet } from '../../../shared/reports';
+import { MODULES, SUMBER_STOK } from '../../../shared/config';
+import { buildReport, cancelReasons, KONDISI_PROMO, previousRange, sheetTotals, sparepartVendors, thirdPartyVendors, workshopCategories, type Fmt, type Kpi, type ReportCol, type ReportData, type ReportModule, type ReportSheet } from '../../../shared/reports';
 import { Filters, filterParams } from '../ModulePage';
 import { useCabangList } from '../../components/DocForm';
 import { Button, PageHeader, Spinner, StatusBadge, useToast } from '../../components/ui';
@@ -19,6 +19,8 @@ const TITLES: Record<ReportModule, string> = {
   mediator: 'Laporan Fee Mediator',
   service_activity: 'Laporan Kegiatan Servis',
   cancel_invoice: 'Rekap Cancel Invoice',
+  sparepart_stock: 'Laporan Input Stok Spare Part',
+  promo: 'Laporan Promo Bengkel',
 };
 /** Label pilihan "semua" untuk filter khas tiap modul */
 const EXTRA_ALL: Record<ReportModule, string> = {
@@ -28,6 +30,16 @@ const EXTRA_ALL: Record<ReportModule, string> = {
   mediator: 'Semua Pembayaran',
   service_activity: 'Semua Kategori Kegiatan',
   cancel_invoice: 'Semua Alasan',
+  sparepart_stock: 'Semua Sumber Barang',
+  promo: 'Semua Kondisi',
+};
+type Basis = 'document' | 'finished' | 'active';
+/** Pilihan dasar tanggal untuk periode (pilihan pertama = default). Modul lain memakai tanggal pengajuan. */
+const BASIS: Partial<Record<ReportModule, { value: Basis; label: string }[]>> = {
+  // Invoice lama bisa dibatalkan bulan ini
+  cancel_invoice: [{ value: 'document', label: 'Tanggal Invoice' }, { value: 'finished', label: 'Tanggal Selesai' }],
+  // Promo yang diajukan bulan lalu bisa masih berjalan bulan ini
+  promo: [{ value: 'active', label: 'Masa Berlaku' }, { value: 'document', label: 'Tanggal Pengajuan' }],
 };
 /** Pilihan filter khas yang diambil dari data periode terpilih */
 const EXTRA_OPTIONS: Partial<Record<ReportModule, (d: ReportData) => string[]>> = {
@@ -139,8 +151,8 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
   const cabang = useCabangList();
   const [f, setF] = useState<Record<string, string>>({ period: 'THIS_MONTH', cabang_id: 'ALL' });
   const [extra, setExtra] = useState('');
-  // Cancel Invoice: periode bisa memakai tanggal invoice atau tanggal selesai (invoice lama bisa dibatalkan bulan ini)
-  const [basis, setBasis] = useState<'document' | 'finished'>('document');
+  const basisOptions = BASIS[module];
+  const [basis, setBasis] = useState<Basis>(basisOptions?.[0].value || 'document');
   const [data, setData] = useState<{ cur: ReportData; prev: ReportData | null } | null>(null);
   const [tab, setTab] = useState('rekap');
   const [detailStatus, setDetailStatus] = useState<'FINISH' | 'WAITING'>('FINISH');
@@ -165,6 +177,8 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
 
   const options = useMemo(() => {
     if (module === 'mediator') return ['TRANSFER', 'CASH'];
+    if (module === 'sparepart_stock') return SUMBER_STOK;
+    if (module === 'promo') return KONDISI_PROMO;
     if (module === 'service_activity') return mod.headerFields.find((x) => x.name === 'kategori_kegiatan')?.options || [];
     const list = (data && EXTRA_OPTIONS[module]?.(data.cur)) || [];
     // Pilihan terpilih tetap tersedia walau tidak ada transaksinya di periode ini
@@ -177,7 +191,7 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
   const { from, to } = filterParams(f);
   const periodText = from && to ? `${formatDate(from)} s.d. ${formatDate(to)}` : PERIODS.find(([k]) => k === f.period)?.[1] || '';
   const cabangText = f.cabang_id === 'ALL' ? 'Semua cabang' : cabang.find((c) => String(c.id) === String(f.cabang_id))?.name || '';
-  const scope = [`Periode ${periodText}`, cabangText, basis === 'finished' && 'berdasarkan tanggal selesai', extra].filter(Boolean).join(' • ');
+  const scope = [`Periode ${periodText}`, cabangText, basisOptions && `berdasarkan ${basisOptions.find((b) => b.value === basis)!.label.toLowerCase()}`, extra].filter(Boolean).join(' • ');
 
   const doExport = () => {
     if (!rep) return;
@@ -213,10 +227,9 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
               <option value="">{EXTRA_ALL[module]}</option>
               {options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
-            {module === 'cancel_invoice' && (
-              <select className="input" aria-label="Dasar tanggal" value={basis} onChange={(e) => setBasis(e.target.value as 'document' | 'finished')}>
-                <option value="document">Tanggal Invoice</option>
-                <option value="finished">Tanggal Selesai</option>
+            {basisOptions && (
+              <select className="input" aria-label="Dasar tanggal" value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
+                {basisOptions.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
               </select>
             )}
           </>

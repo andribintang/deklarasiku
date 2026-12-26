@@ -21,6 +21,7 @@ const ACTION_LABEL: Record<string, string> = {
   DELETE: 'Menghapus',
   REPLACEMENT: 'Input invoice pengganti',
   GOOD_RECEIVED: 'Input No. Good Received',
+  PROMO_RESULT: 'Input Actual UE',
   AUTO_FINISH: 'Selesai otomatis (alur approval diperbarui)',
 };
 
@@ -87,6 +88,7 @@ export default function DocDetail({
   const [itemDec, setItemDec] = useState<Record<string, 'ok' | 'del'>>({});
   const [replacement, setReplacement] = useState('');
   const [goodReceived, setGoodReceived] = useState<string | null>(null);
+  const [actualUe, setActualUe] = useState<string | null>(null);
   const [waOpen, setWaOpen] = useState(false);
   const [wa, setWa] = useState({ to: '', message: '' });
   const [waList, setWaList] = useState<{ mode: string; recipients: any[] } | null>(null);
@@ -129,7 +131,10 @@ export default function DocDetail({
       });
   };
   useEffect(load, [id, mod.key]);
-  useEffect(() => setGoodReceived(null), [id]);
+  useEffect(() => {
+    setGoodReceived(null);
+    setActualUe(null);
+  }, [id]);
 
   const act = async (action: string, body: any = {}) => {
     if ((action === 'reject' || action === 'revision') && !notes.trim()) {
@@ -318,6 +323,35 @@ export default function DocDetail({
             </div>
           )}
 
+
+          {p.canSetPromoResult && (
+            <div className={cn('rounded-lg border p-3', doc.actual_ue !== null ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30' : 'border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-900/20')}>
+              <label className="label" htmlFor="actual-ue">Actual UE dari Promosi (Unit)</label>
+              {doc.actual_ue === null && (
+                <p className="mb-2 text-xs text-amber-800 dark:text-amber-200">
+                  Masa berlaku promo sudah berakhir. Isi jumlah unit yang datang karena promo ini (0 bila tidak ada). Selama belum diisi, cabang tidak bisa membuat promo baru.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <input
+                  id="actual-ue"
+                  className="input"
+                  inputMode="numeric"
+                  placeholder={`Target ${Number(doc.target_ue) || 0} unit`}
+                  maxLength={7}
+                  value={actualUe ?? (doc.actual_ue === null ? '' : String(Number(doc.actual_ue)))}
+                  onChange={(e) => setActualUe(e.target.value.replace(/\D/g, ''))}
+                />
+                <Button
+                  loading={busy === 'promo-result'}
+                  disabled={!actualUe || (doc.actual_ue !== null && Number(actualUe) === Number(doc.actual_ue))}
+                  onClick={() => act('promo-result', { actual_ue: actualUe })}
+                >
+                  Simpan
+                </Button>
+              </div>
+            </div>
+          )}
 
           <InfoSections mod={mod} doc={shown} />
 

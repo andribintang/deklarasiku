@@ -130,6 +130,8 @@ const MENU: { group: string; items: MenuItem[] }[] = [
       { to: '/reports/workshop', label: 'Rekap Bengkel', icon: Wrench },
       { to: '/reports/third-party', label: 'Rekap Pihak Ke-3', icon: Truck },
       { to: '/reports/sparepart', label: 'Laporan Spare Part', icon: Package },
+      { to: '/reports/sparepart-stock', label: 'Laporan Input Stok', icon: PackagePlus },
+      { to: '/reports/promo', label: 'Laporan Promo', icon: Megaphone },
       { to: '/reports/mediator', label: 'Laporan Fee Mediator', icon: HandCoins },
       { to: '/reports/service-activity', label: 'Laporan Kegiatan Servis', icon: CalendarCheck },
       { to: '/reports/cancel-invoice', label: 'Rekap Cancel Invoice', icon: FileX, roles: notAdhFin },

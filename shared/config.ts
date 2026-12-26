@@ -117,6 +117,8 @@ export interface Field {
   fillEditable?: boolean;
   /** Diisi setelah pengajuan selesai disetujui (FINISH) lewat detail dokumen, bukan di form pengajuan */
   postApproval?: boolean;
+  /** Untuk postApproval: kapan field mulai wajib diisi (default: begitu pengajuan Selesai) */
+  dueWhen?: (doc: Record<string, any>) => boolean;
 }
 
 /** Daftar URL dari nilai field file (multi foto disimpan dipisah baris baru). */
@@ -315,6 +317,13 @@ export const METODE_SOSIALISASI = ['Spanduk / Banner', 'Brosur / Flyer', 'WhatsA
 /** Tanggal hari ini (WIB) dalam format YYYY-MM-DD */
 export const todayWIB = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const d10 = (v: unknown) => String(v ?? '').slice(0, 10);
+
+/** Promo sudah disetujui dan masa berlakunya lewat (mulai besoknya, WIB): Actual UE wajib diisi cabang. */
+export const promoEnded = (d: Record<string, any>) => d.status === 'FINISH' && !!d10(d.berlaku_selesai) && d10(d.berlaku_selesai) < todayWIB();
+
+/** Field `postApproval` yang seharusnya sudah diisi tetapi masih kosong (nilai 0 dianggap terisi). */
+export const postApprovalMissing = (f: Pick<Field, 'postApproval' | 'dueWhen' | 'name'>, d: Record<string, any>) =>
+  !!f.postApproval && d.status === 'FINISH' && !txt(d[f.name]) && (!f.dueWhen || f.dueWhen(d));
 
 /** Pilihan Sumber Barang di Input Stok Spare Part ("Lainnya" = diketik di Sumber Lainnya) */
 export const SUMBER_STOK = ['Program LCR', 'Program Oli Gratis', 'Lainnya'];
@@ -774,6 +783,8 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'biaya_per_unit', label: 'Biaya Promosi / Unit', type: 'money', required: true },
       { name: 'target_ue', label: 'Target UE dari Promosi (Unit)', type: 'number', required: true, digits: true },
       { name: 'total_estimasi_biaya', label: 'Total Estimasi Biaya Promosi', type: 'money', computed: true, list: true },
+      // Diisi cabang setelah masa berlaku berakhir; wajib terisi sebelum cabang membuat promo baru (keputusan user 2026-12-26)
+      { name: 'actual_ue', label: 'Actual UE', type: 'number', computed: true, postApproval: true, dueWhen: promoEnded, list: true },
       { name: 'syarat_ketentuan', label: 'Syarat dan Ketentuan', type: 'textarea', required: true },
       { name: 'materi_desain_url', label: 'Materi Desain Promo', type: 'file', required: true, maxFiles: 2, imageMaxKB: 100 },
       { name: 'lampiran_url', label: 'Lampiran Pendukung', type: 'file' },

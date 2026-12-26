@@ -633,6 +633,7 @@ CREATE TABLE IF NOT EXISTS workshop_promos (
   `biaya_per_unit` DECIMAL(15,2) NULL,
   `target_ue` DECIMAL(12,2) NULL,
   `total_estimasi_biaya` DECIMAL(15,2) NULL,
+  `actual_ue` DECIMAL(12,2) NULL,
   `syarat_ketentuan` TEXT NULL,
   `materi_desain_url` VARCHAR(500) NULL,
   `lampiran_url` VARCHAR(500) NULL,

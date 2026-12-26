@@ -327,6 +327,8 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       <>Alur: Admin Cabang mengajukan, <b>Kepala Bengkel</b> memeriksa (centang setiap part) lalu menyetujui, kemudian <b>Service Manager</b> menyetujui. Jika Kepala Bengkel sendiri yang membuat, tahap Kepala Bengkel tercatat otomatis.</>,
       'Total Estimasi Biaya Promosi = Biaya Promosi / Unit × Target UE.',
       <>Jika ditolak sebelum ditandatangani Kepala Bengkel, pengaju bisa <b>Ubah & Kirim Ulang</b>.</>,
+      <>Setelah masa berlaku promo berakhir, Admin Cabang atau Kepala Bengkel membuka detail promo dan mengisi <b>Actual UE</b> (jumlah unit yang datang karena promo, isi 0 bila tidak ada), lalu klik Simpan.</>,
+      <>Selama masih ada promo cabang Anda yang sudah berakhir tapi <b>Actual UE</b>-nya kosong, cabang <b>tidak bisa membuat promo baru</b>.</>,
     ],
     print: 'Tombol Cetak membuka formulir A4 landscape seperti form Excel: data promo di kiri, Materi Desain Promo di kanan, tabel part, Syarat dan Ketentuan, lalu tanda tangan Diajukan Kepala Bengkel dan Disetujui Service Manager (tanpa kolom ADH). Di detail dokumen, klik ikon salin di samping Part Number untuk menyalinnya.',
   },
@@ -392,7 +394,7 @@ const STATUS_GUIDE: { status: string; meaning: ReactNode; action: ReactNode }[] 
     meaning: 'Sudah ditandatangani Kepala Bengkel. Approver berikutnya menyetujui bersamaan (paralel), urutannya bebas.',
     action: <>Tidak bisa diubah. Pantau saja, atau kirim pengingat lewat <b>Kirim WA</b>.</>,
   },
-  { status: 'FINISH', meaning: 'Semua approver sudah menyetujui.', action: <>Cetak dokumen. Cancel Invoice: isi Nomor Invoice Pengganti. Input Stok Spare Part: isi No. Good Received.</> },
+  { status: 'FINISH', meaning: 'Semua approver sudah menyetujui.', action: <>Cetak dokumen. Cancel Invoice: isi Nomor Invoice Pengganti. Input Stok Spare Part: isi No. Good Received. Promo Bengkel: isi Actual UE setelah promo berakhir.</> },
   {
     status: 'REJECTED',
     meaning: 'Ditolak, alasan tampil di detail.',
@@ -428,6 +430,10 @@ const FAQ: { q: string; a: ReactNode }[] = [
   {
     q: '"Pengajuan diblokir: isi dulu No. Good Received …"',
     a: 'Buka Input Stok Spare Part berstatus Selesai yang disebut di pesan (atau klik nomornya di peringatan form), isi No. Good Received, klik Simpan. Setelah semua terisi, cabang bisa membuat pengajuan Input Stok baru.',
+  },
+  {
+    q: '"Pengajuan diblokir: isi dulu Actual UE …"',
+    a: 'Buka promo yang disebut di pesan (atau klik nomornya di peringatan form), isi Actual UE, klik Simpan. Setelah semua promo yang berakhir terisi, cabang bisa membuat promo baru.',
   },
   {
     q: '"No. Invoice … sudah pernah diajukan pembatalan"',
