@@ -31,6 +31,8 @@ import {
   STATUS_LABELS,
   type ModuleDef,
   type ModuleKey,
+  promoEnded,
+  todayWIB,
 } from '../../shared/config.js';
 import { replyHint, sendTrigger } from '../wa.js';
 
@@ -394,6 +396,26 @@ async function goodReceivedGuard(cabangId: number) {
   }
 }
 
+/** Promo cabang yang sudah berakhir tetapi Actual UE-nya belum diisi. */
+async function promoResultPending(cabangIds: number[]) {
+  if (!cabangIds.length) return [];
+  return q<any>(
+    `SELECT t.id, t.no_pengajuan, t.nama_promo, t.berlaku_selesai, t.cabang_id, c.name AS cabang_name FROM workshop_promos t
+     LEFT JOIN cabang c ON c.id = t.cabang_id
+     WHERE t.deleted_at IS NULL AND t.status = 'FINISH' AND t.actual_ue IS NULL AND t.berlaku_selesai < ?
+       AND t.cabang_id IN (${cabangIds.map(() => '?').join(',')})
+     ORDER BY t.berlaku_selesai, t.id LIMIT 200`,
+    [todayWIB(), ...cabangIds],
+  );
+}
+
+/** Cabang tidak boleh membuat / mengirim promo baru selama ada promo berakhir tanpa Actual UE. */
+async function promoResultGuard(cabangId: number) {
+  const nos = (await promoResultPending([cabangId])).map((p) => p.no_pengajuan);
+  if (nos.length)
+    throw new HttpError(409, `Pengajuan diblokir: isi dulu Actual UE untuk promo yang sudah berakhir: ${nos.slice(0, 10).join(', ')}${nos.length > 10 ? ` (+${nos.length - 10} lainnya)` : ''}.`);
+}
+
 const invNo = (v: unknown) => String(v ?? '').trim().toUpperCase();
 
 /**
@@ -508,6 +530,15 @@ router.get(
     const user = req.user!;
     const ids = isBranchRole(user.role) ? user.cabang_ids : req.query.cabang_id ? [Number(req.query.cabang_id)] : [];
     res.json({ pending: await goodReceivedPending(ids.filter(Boolean)) });
+  }),
+);
+
+router.get(
+  '/promo/_result-pending',
+  ah(async (req, res) => {
+    const user = req.user!;
+    const ids = isBranchRole(user.role) ? user.cabang_ids : req.query.cabang_id ? [Number(req.query.cabang_id)] : [];
+    res.json({ pending: await promoResultPending(ids.filter(Boolean)) });
   }),
 );
 
@@ -642,7 +673,7 @@ router.get(
     historyStatusLabels(m, doc, logs).forEach((label, i) => (logs[i].status_label = label));
     const submitter = await one<any>('SELECT display_name, signature, phone_number FROM users WHERE id = ?', [doc.submitted_by]);
     const step = findStep(m, doc.status);
-    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED'].includes(l.action)).at(-1);
+    const lastAction = logs.filter((l) => !['ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT'].includes(l.action)).at(-1);
     const mode = await editMode(m, doc, user);
     const daysSince = lastAction ? (Date.now() - new Date(lastAction.created_at.replace(' ', 'T') + '+07:00').getTime()) / 86400000 : 999;
     res.json({
@@ -668,6 +699,7 @@ router.get(
           doc.status === 'FINISH' &&
           (doc.submitted_by === user.id || ['SUPER_ADMIN', 'HO_ADMIN', 'KABENG'].includes(user.role)),
         canSetGoodReceived: m.key === 'sparepart_stock' && canSetGoodReceived(doc, user),
+        canSetPromoResult: m.key === 'promo' && promoEnded(doc) && canSetPromoResult(doc, user),
       },
     });
   }),
@@ -687,6 +719,7 @@ router.post(
     if (!cabang) throw new HttpError(400, 'Cabang tidak ditemukan');
     if (m.key === 'cancel_invoice') await cancelInvoiceGuard(user);
     if (m.key === 'sparepart_stock') await goodReceivedGuard(cabangId);
+    if (m.key === 'promo') await promoResultGuard(cabangId);
 
     if (m.createRoles && !m.createRoles.includes(user.role))
       throw new HttpError(403, 'Pengajuan baru hanya dapat dibuat oleh ' + m.createRoles.map((r) => ROLE_LABELS[r]).join(', '));
@@ -890,6 +923,7 @@ router.post(
     if (doc.status !== 'DRAFT') throw new HttpError(400, 'Dokumen sudah diajukan');
     if (doc.submitted_by !== user.id && user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Bukan dokumen Anda');
     if (m.key === 'sparepart_stock') await goodReceivedGuard(Number(doc.cabang_id));
+    if (m.key === 'promo') await promoResultGuard(Number(doc.cabang_id));
     const items = await currentItems(m, doc.id);
     if (m.key === 'mediator') {
       await mediatorGuard(doc, items, Number(doc.cabang_id), doc.id, true);
@@ -1117,7 +1151,7 @@ router.post(
     }
 
     const last = await one<any>(
-      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED') AND status_to = ? ORDER BY id DESC LIMIT 1",
+      "SELECT * FROM approval_logs WHERE module = ? AND doc_id = ? AND action NOT IN ('ROLLBACK', 'EDIT', 'REPLACEMENT', 'GOOD_RECEIVED', 'PROMO_RESULT') AND status_to = ? ORDER BY id DESC LIMIT 1",
       [m.key, doc.id, doc.status],
     );
     if (!last || !last.status_from) throw new HttpError(400, 'Tidak ada status sebelumnya');
@@ -1199,6 +1233,30 @@ router.post(
     if (used) throw new HttpError(409, `No. Good Received ${no} sudah dipakai di pengajuan ${used.no_pengajuan}`);
     await exec('UPDATE sparepart_stock_inputs SET no_good_received = ? WHERE id = ?', [no, doc.id]);
     await log(m, doc.id, user, 'GOOD_RECEIVED', doc.status, doc.status, old ? `No. Good Received: ${old} → ${no}` : `No. Good Received: ${no}`);
+    res.json({ ok: true });
+  }),
+);
+
+// ------------------------------------------------------------------ Actual UE (promo bengkel)
+/** Diisi Admin Cabang / Kepala Bengkel cabang dokumen (pembuat promo); Super Admin boleh mengoreksi. */
+const canSetPromoResult = (doc: any, user: AuthUser) =>
+  user.role === 'SUPER_ADMIN' || (['ADMIN_CABANG', 'KABENG'].includes(user.role) && user.cabang_ids.includes(Number(doc.cabang_id)));
+
+router.post(
+  '/promo/:id/promo-result',
+  ah(async (req, res) => {
+    const m = MODULES.promo;
+    const user = req.user!;
+    const doc = await loadDoc(m, Number(req.params.id));
+    if (!canSetPromoResult(doc, user)) throw new HttpError(403, 'Actual UE hanya dapat diisi oleh Admin Cabang atau Kepala Bengkel dari cabang promo ini');
+    if (!promoEnded(doc)) throw new HttpError(400, 'Actual UE hanya bisa diisi setelah promo disetujui dan masa berlakunya berakhir');
+    const raw = String(req.body?.actual_ue ?? '').trim();
+    if (!/^\d{1,7}$/.test(raw)) throw new HttpError(400, 'Actual UE wajib diisi dengan bilangan bulat (isi 0 bila tidak ada)');
+    const ue = Number(raw);
+    const old = doc.actual_ue === null || doc.actual_ue === undefined ? null : Number(doc.actual_ue);
+    if (ue === old) return res.json({ ok: true });
+    await exec('UPDATE workshop_promos SET actual_ue = ? WHERE id = ?', [ue, doc.id]);
+    await log(m, doc.id, user, 'PROMO_RESULT', doc.status, doc.status, old === null ? `Actual UE: ${ue} unit` : `Actual UE: ${old} → ${ue} unit`);
     res.json({ ok: true });
   }),
 );

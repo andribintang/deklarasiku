@@ -108,6 +108,8 @@ export default function App() {
           <Route path="/reports/third-party" element={<ModuleReport key="third_party" module="third_party" />} />
           <Route path="/reports/cancel-invoice" element={<Guard roles={ROLES.filter((r) => !MODULES.cancel_invoice.deniedRoles?.includes(r))}><ModuleReport key="cancel_invoice" module="cancel_invoice" /></Guard>} />
           <Route path="/reports/sparepart" element={<ModuleReport key="sparepart" module="sparepart" />} />
+          <Route path="/reports/sparepart-stock" element={<ModuleReport key="sparepart_stock" module="sparepart_stock" />} />
+          <Route path="/reports/promo" element={<ModuleReport key="promo" module="promo" />} />
           <Route path="/reports/mediator" element={<ModuleReport key="mediator" module="mediator" />} />
           <Route path="/reports/service-activity" element={<ModuleReport key="service_activity" module="service_activity" />} />
           <Route path="/expenses/categories" element={master('expense_categories')} />

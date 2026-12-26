@@ -484,8 +484,9 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
     const fase = !mulai ? '' : today < mulai ? 'Belum dimulai' : selesai && today > selesai ? 'Sudah berakhir' : 'Sedang berlangsung';
     const ok = items.filter((it) => it.is_approved === undefined || it.is_approved === null || !!Number(it.is_approved));
     const maxDisc = ok.reduce((m, it) => Math.max(m, n(it.diskon_persen)), 0);
+    const terisi = d.actual_ue !== null && d.actual_ue !== undefined && d.actual_ue !== '';
     return (
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div className={cn('grid grid-cols-2 gap-3', terisi || fase === 'Sudah berakhir' ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
         <Stat
           label="Total Estimasi Biaya"
           icon={<Banknote className="h-3.5 w-3.5" />}
@@ -512,6 +513,15 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
             </>
           }
         />
+        {(terisi || (d.status === 'FINISH' && fase === 'Sudah berakhir')) && (
+          <Stat
+            label="Actual UE"
+            icon={<Users className="h-3.5 w-3.5" />}
+            tone={terisi ? 'good' : 'warn'}
+            value={terisi ? `${formatNumber(n(d.actual_ue))} unit` : 'Belum diisi'}
+            sub={terisi && n(d.target_ue) ? `${formatNumber(Math.round((n(d.actual_ue) / n(d.target_ue)) * 1000) / 10)}% dari target ${formatNumber(n(d.target_ue))} unit` : 'Wajib diisi cabang'}
+          />
+        )}
       </div>
     );
   }
@@ -616,7 +626,7 @@ const SHOWN_ELSEWHERE: Record<string, string[]> = {
   workshop: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total'],
   third_party: ['no_pengajuan', 'tanggal_deklarasi', 'grand_total_beli', 'grand_total_jual'],
   sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty', 'no_good_received'],
-  promo: ['no_pengajuan', 'nama_promo', 'total_estimasi_biaya'],
+  promo: ['no_pengajuan', 'nama_promo', 'total_estimasi_biaya', 'actual_ue'],
   sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
   mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
   service_activity: [

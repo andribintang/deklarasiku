@@ -252,7 +252,9 @@ router.get(
     const { from, to, cabang_id } = req.query;
     // basis=finished: periode memakai tanggal selesai disetujui, bukan tanggal dokumen
     const byFinished = req.query.basis === 'finished';
-    const f = filters({ user: req.user, query: byFinished ? { cabang_id } : { from, to, cabang_id } }, m);
+    // basis=active (promo): masa berlaku promo beririsan dengan periode
+    const byActive = req.query.basis === 'active' && m.key === 'promo';
+    const f = filters({ user: req.user, query: byFinished || byActive ? { cabang_id } : { from, to, cabang_id } }, m);
     let where = `${f.where} AND t.status <> 'REJECTED'`;
     if (byFinished) {
       where += " AND t.status = 'FINISH'";
@@ -262,6 +264,16 @@ router.get(
       }
       if (to) {
         where += ' AND t.finished_at < DATE_ADD(?, INTERVAL 1 DAY)';
+        f.params.push(to);
+      }
+    }
+    if (byActive) {
+      if (from) {
+        where += ' AND t.berlaku_selesai >= ?';
+        f.params.push(from);
+      }
+      if (to) {
+        where += ' AND t.berlaku_mulai <= ?';
         f.params.push(to);
       }
     }

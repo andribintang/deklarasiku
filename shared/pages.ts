@@ -35,6 +35,8 @@ export const APP_PAGES: AppPage[] = [
   { path: '/reports/workshop', label: 'Rekap Bengkel', group: 'Laporan' },
   { path: '/reports/third-party', label: 'Rekap Pihak Ke-3', group: 'Laporan' },
   { path: '/reports/sparepart', label: 'Laporan Spare Part', group: 'Laporan' },
+  { path: '/reports/sparepart-stock', label: 'Laporan Input Stok', group: 'Laporan' },
+  { path: '/reports/promo', label: 'Laporan Promo', group: 'Laporan' },
   { path: '/reports/mediator', label: 'Laporan Fee Mediator', group: 'Laporan' },
   { path: '/reports/service-activity', label: 'Laporan Kegiatan Servis', group: 'Laporan' },
   { path: '/reports/cancel-invoice', label: 'Rekap Cancel Invoice', group: 'Laporan' },

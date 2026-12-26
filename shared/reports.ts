@@ -1,10 +1,10 @@
 // Laporan per modul: perhitungan rekap, rincian, dan "Perlu Perhatian" (fungsi murni, tanpa akses database).
 // Aturan total: hanya pengajuan berstatus Selesai (FINISH) dan item yang disetujui. Yang masih proses
 // ditampilkan terpisah, yang ditolak tidak dihitung.
-import type { ModuleKey } from './config.js';
+import { promoEnded, todayWIB, type ModuleKey } from './config.js';
 
-export type ReportModule = Extract<ModuleKey, 'workshop' | 'third_party' | 'sparepart' | 'mediator' | 'service_activity' | 'cancel_invoice'>;
-export const REPORT_MODULES: ReportModule[] = ['workshop', 'third_party', 'sparepart', 'mediator', 'service_activity', 'cancel_invoice'];
+export type ReportModule = Extract<ModuleKey, 'workshop' | 'third_party' | 'sparepart' | 'mediator' | 'service_activity' | 'cancel_invoice' | 'sparepart_stock' | 'promo'>;
+export const REPORT_MODULES: ReportModule[] = ['workshop', 'third_party', 'sparepart', 'mediator', 'service_activity', 'cancel_invoice', 'sparepart_stock', 'promo'];
 
 /** Capaian revenue kegiatan servis di bawah angka ini (%) masuk Perlu Perhatian */
 export const MIN_CAPAIAN = 80;
@@ -46,6 +46,9 @@ export interface ReportResult {
   detail: ReportSheet;
   attention: ReportSheet;
 }
+
+/** Promo yang berakhir dalam jumlah hari ini masuk Perlu Perhatian */
+export const PROMO_SEGERA_BERAKHIR = 7;
 
 /** Baris yang ikut dihitung ke total laporan. Tanpa filter status (ALL) hanya pengajuan Selesai. */
 export const countsInTotal = (row: Row, statusFilter = 'ALL') => statusFilter !== 'ALL' || row.status === 'FINISH';
@@ -699,14 +702,212 @@ function serviceActivity(data: ReportData, kategori: string): ReportResult {
   };
 }
 
+// ------------------------------------------------------------------ Input Stok Spare Part
+/** Selisih hari antara dua tanggal YYYY-MM-DD */
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+const d10 = (v: unknown) => t(v).slice(0, 10);
+
+function sparepartStock(data: ReportData, sumber: string): ReportResult {
+  const all = join(data)
+    .map((it): Row => ({
+      ...it,
+      sumber: t(it.doc.sumber_barang) || '-',
+      keterangan_sumber: it.doc.sumber_lainnya,
+      gr: t(it.doc.no_good_received),
+      total_beli: r2(n(it.qty) * n(it.harga_beli)),
+    }))
+    .filter((it) => !sumber || it.sumber === sumber);
+  const done = all.filter(isDone);
+  const docsOf = (rows: Row[]) => groupBy(rows, (x) => String(x.doc_id)).map(([x]) => x);
+  const ukur = (rows: Row[]) => {
+    const ds = docsOf(rows);
+    const sudah = ds.filter((x) => x.gr).length;
+    return { dokumen: ds.length, qty: sum(rows, 'qty'), beli: sum(rows, 'total_beli'), jual: sum(rows, 'subtotal'), sudah, belum: ds.length - sudah };
+  };
+  const total = ukur(done);
+  const cols: ReportCol[] = [
+    { key: 'dokumen', label: 'Dokumen', fmt: 'number', total: 'sum' },
+    { key: 'qty', label: 'Qty', fmt: 'number', total: 'sum' },
+    { key: 'beli', label: 'Total Beli', fmt: 'money', total: 'sum' },
+    { key: 'jual', label: 'Total Jual', fmt: 'money', total: 'sum' },
+    { key: 'sudah', label: 'Sudah GR', fmt: 'number', total: 'sum' },
+    { key: 'belum', label: 'Belum GR', fmt: 'number', total: 'sum' },
+  ];
+  const note = 'GR = No. Good Received. Total Beli hanya menghitung item yang harga belinya terisi.';
+
+  const attention: Row[] = [];
+  for (const x of docsOf(done).filter((d) => !d.gr)) {
+    const selesai = d10(x.doc.finished_at);
+    attention.push(flag(x, 'No. Good Received belum diisi', `${x.sumber}${selesai ? `, sudah ${daysBetween(selesai, todayWIB())} hari sejak disetujui` : ''}`));
+  }
+  for (const x of all.filter((i) => !n(i.harga_beli))) attention.push(flag(x, 'Harga beli kosong', `${x.part_number} ${t(x.description)}`));
+
+  return {
+    kpis: [
+      { label: 'Qty masuk', value: total.qty, fmt: 'number' },
+      { label: 'Total jual', value: total.jual, fmt: 'money' },
+      { label: 'Dokumen', value: total.dokumen, fmt: 'number' },
+      { label: 'Belum ada GR', value: total.belum, fmt: 'number' },
+    ],
+    waiting: waitingOf(all.filter(isWaiting), 'subtotal'),
+    sheets: [
+      {
+        key: 'rekap',
+        title: 'Rekap Sumber',
+        note,
+        cols: [{ key: 'sumber', label: 'Sumber Barang' }, ...cols],
+        rows: groupBy(done, (x) => x.sumber).map((g) => ({ sumber: g[0].sumber, ...ukur(g) })).sort((a, b) => b.jual - a.jual),
+      },
+      {
+        key: 'cabang',
+        title: 'Per Cabang',
+        note,
+        cols: [{ key: 'cabang_name', label: 'Cabang' }, ...cols],
+        rows: groupBy(done, (x) => t(x.cabang_name)).map((g) => ({ cabang_name: g[0].cabang_name, ...ukur(g) })).sort((a, b) => b.jual - a.jual),
+      },
+    ],
+    detail: {
+      key: 'rincian',
+      title: 'Rincian',
+      cols: [
+        ...DOC_COLS,
+        { key: 'sumber', label: 'Sumber Barang' },
+        { key: 'keterangan_sumber', label: 'Sumber Lainnya', hidden: true },
+        { key: 'gr', label: 'No. Good Received' },
+        { key: 'part_number', label: 'Part Number' },
+        { key: 'description', label: 'Deskripsi' },
+        { key: 'qty', label: 'Qty', fmt: 'number', total: 'sum' },
+        { key: 'harga_beli', label: 'Harga Beli', fmt: 'money' },
+        { key: 'harga_jual', label: 'Harga Jual', fmt: 'money' },
+        { key: 'subtotal', label: 'Sub Total', fmt: 'money', total: 'sum' },
+        STATUS_COL,
+      ],
+      rows: all,
+    },
+    attention: attentionSheet(attention),
+  };
+}
+
+// ------------------------------------------------------------------ Promo Bengkel
+export const KONDISI_PROMO = ['Akan Datang', 'Berjalan', 'Berakhir'];
+const kondisiPromo = (d: Row) => (d10(d.berlaku_mulai) > todayWIB() ? 'Akan Datang' : d10(d.berlaku_selesai) < todayWIB() ? 'Berakhir' : 'Berjalan');
+
+function promo(data: ReportData, kondisi: string): ReportResult {
+  const docs = data.docs
+    .filter((d) => isDone(d) || isWaiting(d))
+    .map((d): Row => {
+      const terisi = t(d.actual_ue) !== '';
+      return {
+        ...d,
+        doc_id: d.id,
+        tanggal: d.tanggal_dokumen,
+        kondisi: kondisiPromo(d),
+        aktual: terisi ? n(d.actual_ue) : null,
+        // Capaian hanya membandingkan promo yang Actual UE-nya sudah diisi
+        target_terisi: terisi ? n(d.target_ue) : 0,
+        capaian: terisi ? pct(n(d.actual_ue), n(d.target_ue)) : null,
+      };
+    })
+    .filter((d) => !kondisi || d.kondisi === kondisi);
+  const done = docs.filter(isDone);
+  const capaian = (rows: Row[]) => pct(sum(rows, 'aktual'), sum(rows, 'target_terisi'));
+  const ukuranCols: ReportCol[] = [
+    { key: 'target_ue', label: 'Target UE', fmt: 'number', total: 'sum' },
+    { key: 'aktual', label: 'Actual UE', fmt: 'number', total: 'sum' },
+    { key: 'capaian', label: 'Capaian %', fmt: 'percent', total: capaian },
+    { key: 'total_estimasi_biaya', label: 'Estimasi Biaya', fmt: 'money', total: 'sum' },
+  ];
+  const note = 'Capaian hanya menghitung promo yang Actual UE-nya sudah diisi.';
+
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const items = join(data)
+    .filter((x) => byId.has(x.doc_id))
+    .map((x): Row => ({ ...x, nama_promo: x.doc.nama_promo, berlaku_mulai: x.doc.berlaku_mulai, berlaku_selesai: x.doc.berlaku_selesai, metode: x.doc.metode_sosialisasi }));
+
+  const attention: Row[] = [];
+  for (const d of done) {
+    if (promoEnded(d) && d.aktual === null) attention.push(flag(d, 'Actual UE belum diisi', `${d.nama_promo}, berakhir ${daysBetween(d10(d.berlaku_selesai), todayWIB())} hari lalu`));
+    const sisa = daysBetween(todayWIB(), d10(d.berlaku_selesai));
+    if (d.kondisi === 'Berjalan' && sisa <= PROMO_SEGERA_BERAKHIR) attention.push(flag(d, 'Segera berakhir', `${d.nama_promo}, ${sisa ? `${sisa} hari lagi` : 'hari terakhir'}`));
+  }
+  for (const g of groupBy(items, (x) => `${x.doc.cabang_id}|${t(x.part_number).toUpperCase().replace(/\s+/g, '')}`)) {
+    for (const x of g) {
+      const lain = g.filter((y) => y.doc_id !== x.doc_id && d10(y.berlaku_mulai) <= d10(x.berlaku_selesai) && d10(y.berlaku_selesai) >= d10(x.berlaku_mulai));
+      if (lain.length) attention.push(flag(x, 'Part sama di promo bersamaan', `${x.part_number} di ${x.nama_promo}, juga di ${lain.map((y) => y.no_dokumen).join(', ')}`));
+    }
+  }
+
+  return {
+    kpis: [
+      { label: 'Promo', value: done.length, fmt: 'number' },
+      { label: 'Estimasi biaya', value: sum(done, 'total_estimasi_biaya'), fmt: 'money' },
+      { label: 'Actual UE', value: sum(done, 'aktual'), fmt: 'number' },
+      { label: 'Capaian target', value: capaian(done), fmt: 'percent' },
+    ],
+    waiting: waitingOf(docs.filter(isWaiting), 'total_estimasi_biaya'),
+    sheets: [
+      {
+        key: 'rekap',
+        title: 'Rekap Promo',
+        note,
+        cols: [
+          { key: 'nama_promo', label: 'Promo' },
+          { key: 'cabang_name', label: 'Cabang' },
+          { key: 'berlaku_mulai', label: 'Mulai', fmt: 'date' },
+          { key: 'berlaku_selesai', label: 'Berakhir', fmt: 'date' },
+          { key: 'kondisi', label: 'Kondisi' },
+          ...ukuranCols,
+        ],
+        rows: [...done].sort((a, b) => d10(b.berlaku_selesai).localeCompare(d10(a.berlaku_selesai))),
+      },
+      {
+        key: 'cabang',
+        title: 'Per Cabang',
+        note,
+        cols: [{ key: 'cabang_name', label: 'Cabang' }, { key: 'jumlah', label: 'Promo', fmt: 'number', total: 'sum' }, ...ukuranCols],
+        rows: groupBy(done, (d) => t(d.cabang_name))
+          .map((g) => ({
+            cabang_name: g[0].cabang_name,
+            jumlah: g.length,
+            target_ue: sum(g, 'target_ue'),
+            aktual: g.some((d) => d.aktual !== null) ? sum(g, 'aktual') : null,
+            target_terisi: sum(g, 'target_terisi'),
+            capaian: capaian(g),
+            total_estimasi_biaya: sum(g, 'total_estimasi_biaya'),
+          }))
+          .sort((a, b) => b.total_estimasi_biaya - a.total_estimasi_biaya),
+      },
+    ],
+    detail: {
+      key: 'rincian',
+      title: 'Rincian Part',
+      cols: [
+        ...DOC_COLS,
+        { key: 'nama_promo', label: 'Promo' },
+        { key: 'part_number', label: 'Part Number' },
+        { key: 'item_name', label: 'Item' },
+        { key: 'het', label: 'HET', fmt: 'money' },
+        { key: 'diskon_persen', label: 'Diskon %', fmt: 'percent' },
+        { key: 'harga_promo', label: 'Harga Promo', fmt: 'money' },
+        { key: 'metode', label: 'Metode Sosialisasi' },
+        STATUS_COL,
+      ],
+      rows: items,
+    },
+    attention: attentionSheet(attention),
+  };
+}
+
 /**
- * `extra` = filter khas modul (kategori, vendor, metode pembayaran, kategori kegiatan, atau alasan cancel).
+ * `extra` = filter khas modul (kategori, vendor, metode pembayaran, kategori kegiatan, alasan cancel, sumber barang, atau kondisi promo).
  * `before` = data periode sebelumnya, untuk rekap yang membandingkan dua periode.
  */
 export function buildReport(module: ReportModule, data: ReportData, extra = '', before: ReportData | null = null): ReportResult {
   if (module === 'workshop') return workshop(data, extra, before);
   if (module === 'third_party') return thirdParty(data, extra);
   if (module === 'cancel_invoice') return cancelInvoice(data, extra);
+  if (module === 'sparepart_stock') return sparepartStock(data, extra);
+  if (module === 'promo') return promo(data, extra);
   if (module === 'sparepart') return sparepart(data, extra);
   if (module === 'mediator') return mediator(data, extra);
   return serviceActivity(data, extra);

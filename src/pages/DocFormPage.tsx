@@ -70,6 +70,12 @@ function blankItem(fields: Field[]) {
   return it;
 }
 
+/** Isian susulan yang harus dilengkapi cabang sebelum membuat pengajuan baru */
+const BLOCKERS: Partial<Record<ModuleKey, { url: string; field: string; noun: string; state: string }>> = {
+  sparepart_stock: { url: '/tx/sparepart_stock/_gr-pending', field: 'No. Good Received', noun: 'pengajuan', state: 'disetujui' },
+  promo: { url: '/tx/promo/_result-pending', field: 'Actual UE', noun: 'promo', state: 'berakhir' },
+};
+
 export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const mod = MODULES[moduleKey];
   const layout = FORM_LAYOUTS[moduleKey];
@@ -132,20 +138,21 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   );
   const cabang = cabangAll.find((c) => String(c.id) === String(cabangId));
 
-  // Input Stok Spare Part: pengajuan cabang yang sudah disetujui tetapi No. Good Received belum diisi memblokir pengajuan baru
-  const [grPending, setGrPending] = useState<Row[]>([]);
-  const checkGr = moduleKey === 'sparepart_stock' && loaded && !liveEdit && !!cabangId;
+  // Isian setelah disetujui yang masih kosong memblokir pengajuan baru: No. Good Received (Input Stok) & Actual UE (promo berakhir)
+  const [blockers, setBlockers] = useState<Row[]>([]);
+  const blocker = BLOCKERS[moduleKey];
+  const checkBlockers = !!blocker && loaded && !liveEdit && !!cabangId;
   useEffect(() => {
-    if (!checkGr) return setGrPending([]);
+    if (!checkBlockers) return setBlockers([]);
     let off = false;
     api
-      .get('/tx/sparepart_stock/_gr-pending', { params: { cabang_id: cabangId } })
-      .then((r) => !off && setGrPending((r.data.pending || []).filter((x: Row) => String(x.cabang_id) === String(cabangId))))
-      .catch(() => !off && setGrPending([]));
+      .get(blocker!.url, { params: { cabang_id: cabangId } })
+      .then((r) => !off && setBlockers((r.data.pending || []).filter((x: Row) => String(x.cabang_id) === String(cabangId))))
+      .catch(() => !off && setBlockers([]));
     return () => {
       off = true;
     };
-  }, [checkGr, cabangId]);
+  }, [checkBlockers, blocker, cabangId]);
 
   // ---------- muat data ----------
   useEffect(() => {
@@ -1277,14 +1284,14 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
           </div>
         </div>
       )}
-      {grPending.length > 0 && (
+      {blocker && blockers.length > 0 && (
         <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-200">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <b>Pengajuan baru belum bisa dikirim.</b> Isi dulu <b>No. Good Received</b> untuk pengajuan {cabang?.name ? `cabang ${cabang.name} ` : ''}yang sudah
-            disetujui berikut (buka detail, isi nomor, lalu Simpan):
+            <b>Pengajuan baru belum bisa dikirim.</b> Isi dulu <b>{blocker.field}</b> untuk {blocker.noun} {cabang?.name ? `cabang ${cabang.name} ` : ''}yang sudah{' '}
+            {blocker.state} berikut (buka detail, isi, lalu Simpan):
             <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {grPending.map((x) => (
+              {blockers.map((x) => (
                 <Link key={x.id} to={`${mod.path}?id=${x.id}`} className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-100 dark:bg-slate-900 dark:text-red-300 dark:ring-red-900">
                   {x.no_pengajuan}
                 </Link>

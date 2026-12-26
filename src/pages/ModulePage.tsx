@@ -4,7 +4,7 @@ import { Download, Plus, RefreshCw, Search } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { formatCurrency, formatDate, periodRange, PERIODS, statusLabel, today } from '../lib/utils';
 import { exportExcel } from '../lib/excel';
-import { isBranchRole, MODULES, STATUS_LABELS, type ModuleKey } from '../../shared/config';
+import { isBranchRole, MODULES, postApprovalMissing, STATUS_LABELS, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import DocDetail from '../components/DocDetail';
@@ -140,8 +140,8 @@ export default function ModulePage({ moduleKey }: { moduleKey: ModuleKey }) {
         total: f.type === 'money' ? 'money' : f.type === 'number' ? true : undefined,
         className: i === 0 ? 'whitespace-nowrap font-semibold text-brand-700' : f.type === 'date' ? 'whitespace-nowrap' : undefined,
         render: (r: any) =>
-          // Field yang diisi setelah disetujui (mis. No. Good Received): tandai yang masih kosong pada pengajuan Selesai
-          f.postApproval && !r[f.name] && r.status === 'FINISH' ? (
+          // Field yang diisi setelah disetujui (mis. No. Good Received, Actual UE promo): tandai yang seharusnya sudah terisi
+          postApprovalMissing(f, r) ? (
             <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">Belum diisi</span>
           ) : (
             <Cell f={f} v={r[f.name]} />
