@@ -6,22 +6,35 @@ import { api, errMsg } from '../../lib/api';
 import { cn, formatCurrency, formatDate, formatNumber, PERIODS, statusLabel } from '../../lib/utils';
 import { exportExcel, type Col } from '../../lib/excel';
 import { MODULES } from '../../../shared/config';
-import { buildReport, previousRange, sheetTotals, sparepartVendors, type Fmt, type Kpi, type ReportCol, type ReportData, type ReportModule, type ReportSheet } from '../../../shared/reports';
+import { buildReport, cancelReasons, previousRange, sheetTotals, sparepartVendors, thirdPartyVendors, workshopCategories, type Fmt, type Kpi, type ReportCol, type ReportData, type ReportModule, type ReportSheet } from '../../../shared/reports';
 import { Filters, filterParams } from '../ModulePage';
 import { useCabangList } from '../../components/DocForm';
 import { Button, PageHeader, Spinner, StatusBadge, useToast } from '../../components/ui';
 import DataTable, { type Column } from '../../components/DataTable';
 
 const TITLES: Record<ReportModule, string> = {
+  workshop: 'Rekap Pengeluaran Bengkel',
+  third_party: 'Rekap Jasa Pihak Ke-3',
   sparepart: 'Laporan Pembelian Spare Part',
   mediator: 'Laporan Fee Mediator',
   service_activity: 'Laporan Kegiatan Servis',
+  cancel_invoice: 'Rekap Cancel Invoice',
 };
 /** Label pilihan "semua" untuk filter khas tiap modul */
 const EXTRA_ALL: Record<ReportModule, string> = {
+  workshop: 'Semua Kategori',
+  third_party: 'Semua Vendor',
   sparepart: 'Semua Vendor',
   mediator: 'Semua Pembayaran',
   service_activity: 'Semua Kategori Kegiatan',
+  cancel_invoice: 'Semua Alasan',
+};
+/** Pilihan filter khas yang diambil dari data periode terpilih */
+const EXTRA_OPTIONS: Partial<Record<ReportModule, (d: ReportData) => string[]>> = {
+  workshop: workshopCategories,
+  third_party: thirdPartyVendors,
+  sparepart: sparepartVendors,
+  cancel_invoice: cancelReasons,
 };
 
 function fmtValue(v: unknown, fmt: Fmt = 'text'): string {
@@ -33,7 +46,7 @@ function fmtValue(v: unknown, fmt: Fmt = 'text'): string {
   return String(v);
 }
 const isNum = (f?: Fmt) => f === 'money' || f === 'number' || f === 'percent';
-const cellText = (c: ReportCol, r: any) => (c.key === 'status' ? statusLabel(r.status, r.status_label) : fmtValue(r[c.key], c.fmt));
+const cellText = (c: ReportCol, r: any) => (c.key === 'status' ? r.status ? statusLabel(r.status, r.status_label) : '-' : fmtValue(r[c.key], c.fmt));
 
 function toColumns(s: ReportSheet): Column<any>[] {
   return s.cols.map((c, i) => ({
@@ -43,7 +56,7 @@ function toColumns(s: ReportSheet): Column<any>[] {
     align: isNum(c.fmt) ? 'right' : undefined,
     className: cn(i === 0 && 'font-medium', (c.fmt === 'date' || c.key === 'no_dokumen' || c.key === 'cabang_name') && 'whitespace-nowrap'),
     value: c.key === 'status' ? (r) => cellText(c, r) : (r) => r[c.key],
-    render: c.key === 'status' ? (r) => <StatusBadge status={r.status} label={r.status_label} /> : (r) => cellText(c, r),
+    render: c.key === 'status' ? (r) => (r.status ? <StatusBadge status={r.status} label={r.status_label} /> : '-') : (r) => cellText(c, r),
     total: c.total ? (rows) => fmtValue(sheetTotals({ ...s, cols: [c], rows })[c.key], c.fmt) : undefined,
   }));
 }
@@ -126,6 +139,8 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
   const cabang = useCabangList();
   const [f, setF] = useState<Record<string, string>>({ period: 'THIS_MONTH', cabang_id: 'ALL' });
   const [extra, setExtra] = useState('');
+  // Cancel Invoice: periode bisa memakai tanggal invoice atau tanggal selesai (invoice lama bisa dibatalkan bulan ini)
+  const [basis, setBasis] = useState<'document' | 'finished'>('document');
   const [data, setData] = useState<{ cur: ReportData; prev: ReportData | null } | null>(null);
   const [tab, setTab] = useState('rekap');
   const [detailStatus, setDetailStatus] = useState<'FINISH' | 'WAITING'>('FINISH');
@@ -134,7 +149,7 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
     let alive = true;
     const { from, to, cabang_id } = filterParams(f);
     const before = previousRange(from, to);
-    const get = (range: { from?: string; to?: string }) => api.get<ReportData>(`/reports/module/${module}`, { params: { ...range, cabang_id } }).then((r) => r.data);
+    const get = (range: { from?: string; to?: string }) => api.get<ReportData>(`/reports/module/${module}`, { params: { ...range, cabang_id, basis } }).then((r) => r.data);
     setData(null);
     Promise.all([get({ from, to }), before ? get(before) : null])
       .then(([cur, prev]) => alive && setData({ cur, prev }))
@@ -146,23 +161,23 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
     return () => {
       alive = false;
     };
-  }, [f, module, toast]);
+  }, [f, basis, module, toast]);
 
   const options = useMemo(() => {
     if (module === 'mediator') return ['TRANSFER', 'CASH'];
     if (module === 'service_activity') return mod.headerFields.find((x) => x.name === 'kategori_kegiatan')?.options || [];
-    const list = data ? sparepartVendors(data.cur) : [];
-    // Vendor terpilih tetap tersedia walau tidak ada transaksinya di periode ini
+    const list = (data && EXTRA_OPTIONS[module]?.(data.cur)) || [];
+    // Pilihan terpilih tetap tersedia walau tidak ada transaksinya di periode ini
     return extra && !list.includes(extra) ? [extra, ...list] : list;
   }, [module, mod, data, extra]);
 
-  const rep = useMemo(() => (data ? buildReport(module, data.cur, extra) : null), [data, module, extra]);
+  const rep = useMemo(() => (data ? buildReport(module, data.cur, extra, data.prev) : null), [data, module, extra]);
   const prev = useMemo(() => (data?.prev ? buildReport(module, data.prev, extra) : null), [data, module, extra]);
 
   const { from, to } = filterParams(f);
   const periodText = from && to ? `${formatDate(from)} s.d. ${formatDate(to)}` : PERIODS.find(([k]) => k === f.period)?.[1] || '';
   const cabangText = f.cabang_id === 'ALL' ? 'Semua cabang' : cabang.find((c) => String(c.id) === String(f.cabang_id))?.name || '';
-  const scope = [`Periode ${periodText}`, cabangText, extra].filter(Boolean).join(' • ');
+  const scope = [`Periode ${periodText}`, cabangText, basis === 'finished' && 'berdasarkan tanggal selesai', extra].filter(Boolean).join(' • ');
 
   const doExport = () => {
     if (!rep) return;
@@ -193,10 +208,18 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
         showStatus={false}
         showSearch={false}
         extra={
-          <select className="input" aria-label={EXTRA_ALL[module]} value={extra} onChange={(e) => setExtra(e.target.value)}>
-            <option value="">{EXTRA_ALL[module]}</option>
-            {options.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select>
+          <>
+            <select className="input" aria-label={EXTRA_ALL[module]} value={extra} onChange={(e) => setExtra(e.target.value)}>
+              <option value="">{EXTRA_ALL[module]}</option>
+              {options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+            {module === 'cancel_invoice' && (
+              <select className="input" aria-label="Dasar tanggal" value={basis} onChange={(e) => setBasis(e.target.value as 'document' | 'finished')}>
+                <option value="document">Tanggal Invoice</option>
+                <option value="finished">Tanggal Selesai</option>
+              </select>
+            )}
+          </>
         }
       />
       {!rep || !shown ? (
@@ -233,7 +256,7 @@ export default function ModuleReport({ module }: { module: ReportModule }) {
             rowKey={(r) => r._k}
             exportName={`${TITLES[module]} ${shown.title}`.replace(/\s+/g, '_')}
             columns={toColumns(shown)}
-            onRowClick={shown.rows[0]?.doc_id ? (r) => navigate(`${mod.path}?id=${r.doc_id}`) : undefined}
+            onRowClick={shown.rows.some((r) => r.doc_id) ? (r) => r.doc_id && navigate(`${mod.path}?id=${r.doc_id}`) : undefined}
             emptyText={shown.key === 'attention' ? 'Tidak ada yang perlu diperhatikan' : 'Belum ada data pada periode ini'}
             filters={
               shown.key === 'rincian' ? (

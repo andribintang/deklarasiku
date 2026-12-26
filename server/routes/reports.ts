@@ -248,10 +248,25 @@ router.get(
   ah(async (req, res) => {
     if (!REPORT_MODULES.includes(req.params.module as ReportModule)) throw new HttpError(404, 'Laporan tidak ditemukan');
     const m = MODULES[req.params.module as ReportModule];
+    if (m.deniedRoles?.includes(req.user!.role)) throw new HttpError(403, 'Tidak punya akses ke laporan ini');
     const { from, to, cabang_id } = req.query;
-    const f = filters({ user: req.user, query: { from, to, cabang_id } }, m);
-    const where = `${f.where} AND t.status <> 'REJECTED'`;
+    // basis=finished: periode memakai tanggal selesai disetujui, bukan tanggal dokumen
+    const byFinished = req.query.basis === 'finished';
+    const f = filters({ user: req.user, query: byFinished ? { cabang_id } : { from, to, cabang_id } }, m);
+    let where = `${f.where} AND t.status <> 'REJECTED'`;
+    if (byFinished) {
+      where += " AND t.status = 'FINISH'";
+      if (from) {
+        where += ' AND t.finished_at >= ?';
+        f.params.push(from);
+      }
+      if (to) {
+        where += ' AND t.finished_at < DATE_ADD(?, INTERVAL 1 DAY)';
+        f.params.push(to);
+      }
+    }
     const isMediator = m.key === 'mediator';
+    const itemKategori = !!m.itemFields?.some((x) => x.name === 'kategori_id');
     const [docs, items] = await Promise.all([
       q<any>(
         `SELECT t.*, c.name AS cabang_name, c.adh_approval_active ${isMediator ? ', k.name AS nama_kategori' : ''}
@@ -259,10 +274,10 @@ router.get(
          WHERE ${where} ORDER BY t.\`${m.dateField}\` DESC, t.id DESC`,
         f.params,
       ),
-      q<any>(
-        `SELECT i.* ${m.key === 'service_activity' ? ', k.nama_kategori' : ''}
+      !m.itemsTable ? [] : q<any>(
+        `SELECT i.* ${itemKategori ? ', k.nama_kategori' : ''}
          FROM ${m.itemsTable} i JOIN ${m.table} t ON t.id = i.parent_id
-         ${m.key === 'service_activity' ? 'LEFT JOIN expense_categories k ON k.id = i.kategori_id' : ''}
+         ${itemKategori ? 'LEFT JOIN expense_categories k ON k.id = i.kategori_id' : ''}
          WHERE ${where} ORDER BY t.\`${m.dateField}\` DESC, t.id DESC, i.sort_order, i.id`,
         f.params,
       ),
@@ -278,6 +293,7 @@ router.get(
         status: d.status,
         status_label: docStatusLabel(m, { ...d, parallel_approvals: parseJson<string[]>(d.parallel_approvals, []) }),
         finished_at: d.finished_at,
+        nama_admin: d.nama_admin,
         no_dokumen: d[m.numberField],
         tanggal_dokumen: d[m.dateField],
         ...Object.fromEntries(fields.map((k) => [k, d[k]])),
