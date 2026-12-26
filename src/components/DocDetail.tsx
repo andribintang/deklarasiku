@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Check, CheckCircle2, Clock, Copy, MessageCircle, Pencil, Printer, Receipt, RotateCcw, Send, Trash2, Undo2, X } from 'lucide-react';
 import { api, errMsg } from '../lib/api';
 import { cn, formatCurrency } from '../lib/utils';
-import { groupItems, PARALLEL_STATUS, ROLLBACK_MAX_DAYS, type ModuleDef } from '../../shared/config';
+import { groupItems, PARALLEL_STATUS, ROLLBACK_MAX_DAYS, todayWIB, type ModuleDef } from '../../shared/config';
 import { FORM_LAYOUTS } from '../lib/formLayout';
 import { displayValue, useLookup } from './FieldInput';
 import { Button, confetti, Modal, Spinner, useToast } from './ui';
@@ -22,6 +22,7 @@ const ACTION_LABEL: Record<string, string> = {
   REPLACEMENT: 'Input invoice pengganti',
   GOOD_RECEIVED: 'Input No. Good Received',
   PROMO_RESULT: 'Input Actual UE',
+  PAYMENT: 'Input tanggal bayar',
   AUTO_FINISH: 'Selesai otomatis (alur approval diperbarui)',
 };
 
@@ -89,6 +90,7 @@ export default function DocDetail({
   const [replacement, setReplacement] = useState('');
   const [goodReceived, setGoodReceived] = useState<string | null>(null);
   const [actualUe, setActualUe] = useState<string | null>(null);
+  const [paidAt, setPaidAt] = useState<string | null>(null);
   const [waOpen, setWaOpen] = useState(false);
   const [wa, setWa] = useState({ to: '', message: '' });
   const [waList, setWaList] = useState<{ mode: string; recipients: any[] } | null>(null);
@@ -134,6 +136,7 @@ export default function DocDetail({
   useEffect(() => {
     setGoodReceived(null);
     setActualUe(null);
+    setPaidAt(null);
   }, [id]);
 
   const act = async (action: string, body: any = {}) => {
@@ -346,6 +349,33 @@ export default function DocDetail({
                   loading={busy === 'promo-result'}
                   disabled={!actualUe || (doc.actual_ue !== null && Number(actualUe) === Number(doc.actual_ue))}
                   onClick={() => act('promo-result', { actual_ue: actualUe })}
+                >
+                  Simpan
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {p.canSetPayment && (
+            <div className={cn('rounded-lg border p-3', doc.tanggal_bayar ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30' : 'border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-900/20')}>
+              <label className="label" htmlFor="tanggal-bayar">Tanggal Bayar</label>
+              <p className="mb-2 text-xs text-slate-600 dark:text-slate-300">
+                {doc.tanggal_bayar ? 'Salah isi? Ganti tanggalnya, atau kosongkan untuk mengembalikan ke belum dibayar.' : 'Isi setelah fee dibayarkan ke mediator.'}
+              </p>
+              <div className="flex gap-2">
+                <input
+                  id="tanggal-bayar"
+                  type="date"
+                  className="input"
+                  min={String(doc.tanggal || '').slice(0, 10)}
+                  max={todayWIB()}
+                  value={paidAt ?? String(doc.tanggal_bayar || '').slice(0, 10)}
+                  onChange={(e) => setPaidAt(e.target.value)}
+                />
+                <Button
+                  loading={busy === 'payment'}
+                  disabled={paidAt === null || paidAt === String(doc.tanggal_bayar || '').slice(0, 10)}
+                  onClick={() => act('payment', { tanggal_bayar: paidAt })}
                 >
                   Simpan
                 </Button>

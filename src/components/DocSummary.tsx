@@ -570,6 +570,11 @@ export function ModuleHighlights({ mod, data }: { mod: ModuleDef; data: any }) {
             <span className={cn('ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold', cash ? 'bg-amber-200 text-amber-900' : 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300')}>
               {cash ? 'CASH' : 'TRANSFER'}
             </span>
+            {d.status === 'FINISH' && (
+              <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold normal-case', d.tanggal_bayar ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200')}>
+                {d.tanggal_bayar ? `Dibayar ${formatDate(d.tanggal_bayar)}` : 'Belum dibayar'}
+              </span>
+            )}
           </div>
           {cash ? (
             <div className="mt-2 flex items-start gap-2 text-sm text-amber-900 dark:text-amber-200">
@@ -628,7 +633,7 @@ const SHOWN_ELSEWHERE: Record<string, string[]> = {
   sparepart_stock: ['no_pengajuan', 'grand_total', 'grand_total_beli', 'total_qty', 'no_good_received'],
   promo: ['no_pengajuan', 'nama_promo', 'total_estimasi_biaya', 'actual_ue'],
   sparepart: ['no_pengajuan', 'grand_total_cost', 'grand_total_jual', 'supplier', 'supplier_id', 'nomor_apr'],
-  mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name'],
+  mediator: ['no_pengajuan', 'mediator_id', 'nama_mediator', 'grand_total', 'total_unit', 'payment_method', 'alasan_cash', 'bank_name', 'bank_account_no', 'bank_account_name', 'tanggal_bayar'],
   service_activity: [
     'nomor_deklarasi',
     'nama_kegiatan',

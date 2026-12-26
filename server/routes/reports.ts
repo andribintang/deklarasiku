@@ -249,7 +249,9 @@ function periodFilter(user: AuthUser, query: any, m: Mod) {
   const byFinished = query.basis === 'finished';
   // basis=active (promo): masa berlaku promo beririsan dengan periode
   const byActive = query.basis === 'active' && m.key === 'promo';
-  const f = filters({ user, query: byFinished || byActive ? { cabang_id } : { from, to, cabang_id } }, m);
+  // basis=paid (fee mediator): periode memakai tanggal bayar
+  const byPaid = query.basis === 'paid' && m.key === 'mediator';
+  const f = filters({ user, query: byFinished || byActive || byPaid ? { cabang_id } : { from, to, cabang_id } }, m);
   let where = `${f.where} AND t.status <> 'REJECTED'`;
   const add = (sql: string, v: unknown) => {
     if (!v) return;
@@ -260,6 +262,11 @@ function periodFilter(user: AuthUser, query: any, m: Mod) {
     where += " AND t.status = 'FINISH'";
     add('t.finished_at >= ?', from);
     add('t.finished_at < DATE_ADD(?, INTERVAL 1 DAY)', to);
+  }
+  if (byPaid) {
+    where += " AND t.status = 'FINISH' AND t.tanggal_bayar IS NOT NULL";
+    add('t.tanggal_bayar >= ?', from);
+    add('t.tanggal_bayar <= ?', to);
   }
   if (byActive) {
     add('t.berlaku_selesai >= ?', from);
