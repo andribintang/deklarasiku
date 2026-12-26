@@ -30,7 +30,32 @@ Jangan kirim isi key ini lewat chat/email.
 
 GitHub > tab **Actions** > **Deploy ke VPS** > **Run workflow**. Hijau = VPS sudah versi terbaru.
 
+## Menjadikan repo privat
+
+Perintah deploy bawaan mengambil kode tanpa login, jadi **siapkan VPS dulu, baru ubah
+repo menjadi privat**. Kalau urutannya terbalik, deploy otomatis berhenti (aplikasi yang
+sedang berjalan tidak terganggu).
+
+1. Di VPS sebagai root:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/andribintang/deklarasiku/main/deploy/setup-private-repo.sh -o /root/setup-private-repo.sh && bash /root/setup-private-repo.sh
+   ```
+
+2. Skrip menampilkan satu baris key. Tempel di GitHub: **Settings > Deploy keys > Add deploy key**,
+   tanpa mencentang *Allow write access*.
+3. Jalankan `bash /root/setup-private-repo.sh` sekali lagi sampai muncul `SIAP`.
+4. **Actions > Deploy ke VPS > Run workflow**, tunggu sampai hijau.
+5. GitHub: **Settings > General > Danger Zone > Change visibility > Make private**.
+6. Ulangi langkah 4 untuk memastikan deploy tetap jalan.
+
+Kalau langkah 6 gagal, ubah repo kembali ke publik; key tetap berlaku untuk repo publik.
+
+Setelah privat, `install.sh` tidak bisa lagi diambil dengan `curl` tanpa login. Di VPS yang
+sudah terpasang, jalankan salinannya: `bash /var/www/bintang-approval/deploy/install.sh`.
+
 ## Mencabut akses
 
 Hapus baris `github-deploy-deklarasiku` dari `/root/.ssh/authorized_keys` di VPS,
 dan hapus secret `VPS_SSH_KEY` di GitHub.
+Untuk akses baca repo dari VPS, hapus key **VPS deklarasiku** di Settings > Deploy keys.
