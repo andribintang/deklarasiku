@@ -1,3 +1,4 @@
+import { PASSWORD_MIN } from '../../shared/password';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { KeyRound, Pencil, Plus, Power, Trash2, UserCheck } from 'lucide-react';
@@ -175,7 +176,7 @@ function Users() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><label className="label">Nama</label><input className="input" value={edit.display_name || ''} onChange={(e) => setEdit({ ...edit, display_name: e.target.value })} /></div>
             <div><label className="label">Email</label><input className="input" value={edit.email || ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></div>
-            {!edit.id && <div><label className="label">Password</label><input className="input" type="text" value={edit.password || ''} onChange={(e) => setEdit({ ...edit, password: e.target.value })} /></div>}
+            {!edit.id && <div><label className="label">Password sementara</label><input className="input" type="text" value={edit.password || ''} onChange={(e) => setEdit({ ...edit, password: e.target.value })} /><p className="mt-1 text-xs text-slate-500">{PW_HINT}</p></div>}
             <div><label className="label">No. WhatsApp</label><input className="input" value={edit.phone_number || ''} onChange={(e) => setEdit({ ...edit, phone_number: e.target.value })} /></div>
             <div><label className="label">Role</label>
               <select className="input" value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>
@@ -206,6 +207,7 @@ function Users() {
         footer={<Button loading={busy} onClick={async () => { if (await run(() => api.post(`/users/${pw!.id}/password`, { password: pw!.password }), 'Password diubah')) setPw(null); }}>Simpan</Button>}>
         <label className="label">Password baru</label>
         <input className="input" value={pw?.password || ''} onChange={(e) => setPw({ ...pw!, password: e.target.value })} />
+        <p className="mt-1 text-xs text-slate-500">{PW_HINT} Semua sesi login user ini langsung berakhir.</p>
       </Modal>
     </div>
   );
@@ -217,6 +219,9 @@ const TABS = [
   ['popup_messages', 'Popup'],
   ['header_messages', 'Banner Header'],
 ];
+
+/** Password dari admin bersifat sementara: user wajib menggantinya saat login berikutnya. */
+const PW_HINT = `Minimal ${PASSWORD_MIN} karakter berisi huruf dan angka. User wajib menggantinya saat login berikutnya.`;
 
 export default function Management() {
   const [params, setParams] = useSearchParams();

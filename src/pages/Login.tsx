@@ -1,3 +1,4 @@
+import { PASSWORD_MIN, passwordProblem } from '../../shared/password';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
@@ -55,7 +56,8 @@ export default function Login() {
   const saveNewPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
-    if ((f.new_password || '').length < 6) return setErr('Password baru minimal 6 karakter');
+    const pwErr = passwordProblem(f.new_password || '', tokenInfo?.email);
+    if (pwErr) return setErr(pwErr);
     if (f.new_password !== f.confirm_password) return setErr('Konfirmasi password tidak sama');
     setBusy(true);
     try {
@@ -120,7 +122,7 @@ export default function Login() {
                   <label className="label">Ulangi Password Baru</label>
                   <PasswordInput required autoComplete="new-password" value={f.confirm_password || ''} onChange={set('confirm_password')} />
                 </div>
-                <p className="text-xs text-slate-500">Minimal 6 karakter.</p>
+                <p className="text-xs text-slate-500">Minimal {PASSWORD_MIN} karakter, berisi huruf dan angka.</p>
                 {err && <div className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{err}</div>}
                 <Button type="submit" className="w-full" loading={busy}>Simpan Password</Button>
                 <button type="button" className="w-full text-center text-xs text-slate-500 hover:underline" onClick={backToLogin}>Kembali ke Login</button>
@@ -187,6 +189,7 @@ export default function Login() {
             <div>
               <label className="label">Password</label>
               <PasswordInput required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password || ''} onChange={set('password')} />
+              {mode === 'register' && <p className="mt-1 text-xs text-slate-500">Minimal {PASSWORD_MIN} karakter, berisi huruf dan angka.</p>}
             </div>
             {notice && mode === 'login' && <div className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{notice}</div>}
             {err && <div className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{err}</div>}

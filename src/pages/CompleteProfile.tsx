@@ -5,6 +5,7 @@ import { useAuth, type User } from '../context/AuthContext';
 import { api, errMsg } from '../lib/api';
 import { cn } from '../lib/utils';
 import { Button, PasswordInput } from '../components/ui';
+import { PASSWORD_MIN, passwordProblem } from '../../shared/password';
 
 type Step = 'password' | 'phone' | 'signature';
 
@@ -21,7 +22,7 @@ export function profileGaps(u: User, offerPw: boolean): Step[] {
 }
 
 const STEP_META: Record<Step, { label: string; icon: typeof Phone; optional?: boolean }> = {
-  password: { label: 'Ganti Password', icon: KeyRound, optional: true },
+  password: { label: 'Ganti Password', icon: KeyRound },
   phone: { label: 'No. WhatsApp', icon: Phone },
   signature: { label: 'Tanda Tangan', icon: PenLine },
 };
@@ -83,20 +84,21 @@ function ErrorBox({ msg }: { msg: string }) {
 }
 
 function PasswordStep() {
-  const { dismissPwOffer, refresh } = useAuth();
+  const { user, setSession } = useAuth();
   const [f, setF] = useState({ old_password: '', new_password: '', confirm: '' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
-    if (f.new_password.length < 6) return setErr('Password baru minimal 6 karakter');
+    const problem = passwordProblem(f.new_password, user?.email);
+    if (problem) return setErr(problem);
     if (f.new_password !== f.confirm) return setErr('Konfirmasi password baru tidak sama');
     setBusy(true);
     try {
-      await api.post('/auth/change-password', { old_password: f.old_password, new_password: f.new_password });
-      await refresh();
-      dismissPwOffer();
+      const r = await api.post('/auth/change-password', { old_password: f.old_password, new_password: f.new_password });
+      // Token lama tidak berlaku lagi setelah ganti password → pakai token baru dari server
+      await setSession(r.data.token);
     } catch (e2) {
       setErr(errMsg(e2));
       setBusy(false);
@@ -106,8 +108,11 @@ function PasswordStep() {
   return (
     <form onSubmit={save} className="space-y-3">
       <div>
-        <h3 className="font-semibold">Ganti Password <span className="text-xs font-normal text-slate-400">(opsional)</span></h3>
-        <p className="text-sm text-slate-500">Anda masih memakai password awal. Demi keamanan, disarankan menggantinya sekarang.</p>
+        <h3 className="font-semibold">Ganti Password <span className="text-xs font-normal text-red-500">(wajib)</span></h3>
+        <p className="text-sm text-slate-500">
+          Anda masih memakai password awal / password dari admin. Demi keamanan akun, buat password baru minimal {PASSWORD_MIN} karakter
+          berisi huruf dan angka.
+        </p>
       </div>
       <div>
         <label className="label">Password lama</label>
@@ -115,17 +120,14 @@ function PasswordStep() {
       </div>
       <div>
         <label className="label">Password baru</label>
-        <PasswordInput required minLength={6} autoComplete="new-password" value={f.new_password} onChange={set('new_password')} />
+        <PasswordInput required minLength={PASSWORD_MIN} autoComplete="new-password" value={f.new_password} onChange={set('new_password')} />
       </div>
       <div>
         <label className="label">Ulangi password baru</label>
         <PasswordInput required autoComplete="new-password" value={f.confirm} onChange={set('confirm')} />
       </div>
       <ErrorBox msg={err} />
-      <div className="flex flex-col gap-2 sm:flex-row-reverse">
-        <Button type="submit" className="flex-1" loading={busy}>Ganti Password</Button>
-        <Button type="button" variant="secondary" className="flex-1" onClick={dismissPwOffer} disabled={busy}>Lewati, nanti saja</Button>
-      </div>
+      <Button type="submit" className="w-full" loading={busy}>Ganti Password</Button>
     </form>
   );
 }

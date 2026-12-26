@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at DATETIME NULL,
   password_changed_at DATETIME NULL,
   approved_at DATETIME NULL,
+  token_version INT NOT NULL DEFAULT 0,
   ${TS},
   INDEX idx_users_role (role)
 ) ${T};
