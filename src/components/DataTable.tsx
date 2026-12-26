@@ -36,8 +36,8 @@ export interface Column<T> {
   hidden?: boolean;
   /** Tidak ikut diekspor (mis. kolom aksi) */
   noExport?: boolean;
-  /** Jumlahkan kolom ini di baris total; 'money' untuk format rupiah */
-  total?: boolean | 'money';
+  /** Jumlahkan kolom ini di baris total; 'money' untuk format rupiah; fungsi untuk total yang bukan penjumlahan (mis. persentase) */
+  total?: boolean | 'money' | ((rows: T[]) => ReactNode);
   className?: string;
   headerClassName?: string;
   minWidth?: number;
@@ -59,6 +59,10 @@ interface Props<T> {
   /** Kontrol filter tambahan di toolbar kiri */
   filters?: ReactNode;
   exportName?: string;
+  /** Baris yang ikut dijumlahkan di baris total (default: semua baris yang tampil) */
+  totalFilter?: (row: T) => boolean;
+  /** Sebutan baris total (default: "Total") */
+  totalLabel?: string;
   searchable?: boolean;
   emptyText?: string;
   defaultSort?: { key: string; dir: 'asc' | 'desc' };
@@ -118,6 +122,8 @@ export default function DataTable<T>({
   actions,
   filters,
   exportName,
+  totalFilter,
+  totalLabel = 'Total',
   searchable = true,
   emptyText = 'Belum ada data',
   defaultSort,
@@ -175,6 +181,12 @@ export default function DataTable<T>({
   const cur = Math.min(page, pages);
   const pageRows = filtered.slice((cur - 1) * pageSize, cur * pageSize);
   const hasTotals = visible.some((c) => c.total);
+  const totalRows = totalFilter ? filtered.filter(totalFilter) : filtered;
+  const totalOf = (c: Column<T>): ReactNode => {
+    if (typeof c.total === 'function') return c.total(totalRows);
+    const sum = totalRows.reduce((s, r) => s + (Number(rawOf(c, r)) || 0), 0);
+    return c.total === 'money' ? formatCurrency(sum) : sum.toLocaleString('id-ID');
+  };
 
   const toggleSort = (c: Column<T>) => {
     if (c.sortable === false) return;
@@ -303,17 +315,14 @@ export default function DataTable<T>({
         <div className="space-y-2 bg-slate-50 p-2 dark:bg-slate-950/40">
           {hasTotals && rows !== null && filtered.length > 0 && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-white px-3 py-2 text-xs shadow-sm dark:bg-slate-900">
-              <span className="font-semibold text-slate-500">Total ({filtered.length})</span>
+              <span className="font-semibold text-slate-500">{totalLabel} ({totalRows.length})</span>
               {visible
                 .filter((c) => c.total)
-                .map((c) => {
-                  const sum = filtered.reduce((acc, r) => acc + (Number(rawOf(c, r)) || 0), 0);
-                  return (
-                    <span key={c.key} className="tabular-nums">
-                      {c.header}: <b>{c.total === 'money' ? formatCurrency(sum) : sum.toLocaleString('id-ID')}</b>
-                    </span>
-                  );
-                })}
+                .map((c) => (
+                  <span key={c.key} className="tabular-nums">
+                    {c.header}: <b>{totalOf(c)}</b>
+                  </span>
+                ))}
             </div>
           )}
           {rows === null &&
@@ -524,10 +533,8 @@ export default function DataTable<T>({
                 {selection && <td className="sticky bottom-0 border-t-2 border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800" />}
                 {visible.map((c, i) => {
                   let content: ReactNode = '';
-                  if (c.total) {
-                    const sum = filtered.reduce((s, r) => s + (Number(rawOf(c, r)) || 0), 0);
-                    content = c.total === 'money' ? formatCurrency(sum) : sum.toLocaleString('id-ID');
-                  } else if (i === 0) content = `Total (${filtered.length})`;
+                  if (c.total) content = totalOf(c);
+                  else if (i === 0) content = `${totalLabel} (${totalRows.length})`;
                   return (
                     <td
                       key={c.key}

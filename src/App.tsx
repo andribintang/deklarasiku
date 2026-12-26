@@ -23,6 +23,7 @@ const UserGuide = lazy(() => import('./pages/UserGuide'));
 const ItemReport = lazy(() => import('./pages/reports/ItemReport'));
 const DailyReport = lazy(() => import('./pages/reports/DailyReport'));
 const DeclarationReport = lazy(() => import('./pages/reports/DeclarationReport'));
+const ModuleReport = lazy(() => import('./pages/reports/ModuleReport'));
 const Monitor = lazy(() => import('./pages/reports/Monitor'));
 
 const APPROVERS: Role[] = ROLES.filter((r) => r !== 'ADMIN_CABANG');
@@ -103,6 +104,9 @@ export default function App() {
           <Route path="/expenses/daily-report" element={<DailyReport />} />
           <Route path="/expenses/reports" element={<DeclarationReport kind="expense" />} />
           <Route path="/reports" element={<Guard roles={ROLES.filter((r) => r !== 'ADH')}><DeclarationReport kind="cancel" /></Guard>} />
+          <Route path="/reports/sparepart" element={<ModuleReport key="sparepart" module="sparepart" />} />
+          <Route path="/reports/mediator" element={<ModuleReport key="mediator" module="mediator" />} />
+          <Route path="/reports/service-activity" element={<ModuleReport key="service_activity" module="service_activity" />} />
           <Route path="/expenses/categories" element={master('expense_categories')} />
           <Route path="/expenses/master-items" element={master('master_items')} />
           <Route path="/incentives/categories" element={master('incentive_categories')} />
