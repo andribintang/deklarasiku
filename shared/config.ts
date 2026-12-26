@@ -195,8 +195,10 @@ export interface ModuleDef {
    * `fields` = field item milik grup (diisi sekali di kepala grup, disalin ke semua item grup).
    */
   itemGroup?: ItemGroupDef;
-  /** Validasi tambahan atas item (pesan error, atau null bila valid) */
-  validateItems?: (items: Record<string, any>[]) => string | null;
+  /** Validasi tambahan atas item (pesan error, atau null bila valid). `ctx.submit` = lihat validateHeader. */
+  validateItems?: (items: Record<string, any>[], ctx?: { submit?: boolean }) => string | null;
+  /** Kombinasi field item yang hanya boleh muncul di satu baris (mis. Pengeluaran Bengkel: Item + Kategori) */
+  uniqueItemFields?: string[];
 }
 
 export interface ItemGroupDef {
@@ -269,6 +271,23 @@ export function groupItems<T extends Record<string, any>>(mod: Pick<ModuleDef, '
     g.rows.push({ it, idx });
   });
   return out;
+}
+
+/**
+ * Baris item yang kombinasi `uniqueItemFields`-nya sama (beda huruf besar/kecil & spasi dianggap sama).
+ * Hasil: indeks baris per kelompok ganda; baris yang field-nya belum lengkap dilewati.
+ */
+export function duplicateItemRows(mod: Pick<ModuleDef, 'uniqueItemFields'>, items: Record<string, any>[]): number[][] {
+  const fields = mod.uniqueItemFields;
+  if (!fields) return [];
+  const byKey = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    const vals = fields.map((f) => String(it[f] ?? '').trim().replace(/\s+/g, ' ').toUpperCase());
+    if (vals.some((v) => !v)) return;
+    const key = JSON.stringify(vals);
+    byKey.set(key, [...(byKey.get(key) || []), i]);
+  });
+  return [...byKey.values()].filter((rows) => rows.length > 1);
 }
 
 const num = (v: unknown) => {
@@ -350,6 +369,15 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
       { name: 'subtotal', label: 'Subtotal', type: 'money', computed: true },
       { name: 'catatan', label: 'Catatan', type: 'text' },
     ],
+    uniqueItemFields: ['item_keterangan', 'kategori_id'],
+    validateItems(items, ctx) {
+      // Koreksi Super Admin atas dokumen lama yang terlanjur ganda tidak diblokir
+      if (ctx?.submit === false) return null;
+      const dup = duplicateItemRows(MODULES.workshop, items)[0];
+      return dup
+        ? `Baris ${dup.map((i) => i + 1).join(', ')}: Item "${txt(items[dup[0]].item_keterangan)}" dengan Kategori yang sama diinput lebih dari satu kali. Jumlahkan nominalnya dan masukkan dalam 1 baris saja`
+        : null;
+    },
     compute(h, items) {
       for (const it of items) it.subtotal = round(num(it.qty) * num(it.harga));
       h.grand_total = round(items.filter(approved).reduce((s, it) => s + num(it.subtotal), 0));

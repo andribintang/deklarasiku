@@ -1,6 +1,6 @@
 // Halaman form pengajuan (pengganti modal): kartu bagian bernomor, panel ringkasan menempel,
 // validasi langsung, simpan otomatis di browser, dan bar aksi bawah untuk HP.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { api, errMsg, uploadAttachment, uploadFile } from '../lib/api';
 import { cn, formatCurrency, formatNumber, today } from '../lib/utils';
-import { activeSteps, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleDef, type ModuleKey } from '../../shared/config';
+import { activeSteps, duplicateItemRows, fileUrls, isBranchRole, MODULES, STATUS_LABELS, type Field, type ModuleDef, type ModuleKey } from '../../shared/config';
 import { useAuth } from '../context/AuthContext';
 import { useCabangList } from '../components/DocForm';
 import { FieldInput } from '../components/FieldInput';
@@ -36,6 +36,7 @@ import { refreshBadges } from '../components/Shell';
 import { FORM_LAYOUTS, type FormSection } from '../lib/formLayout';
 import { VendorRegisterModal } from '../components/VendorRegisterModal';
 import { PartRegisterModal } from '../components/PartRegisterModal';
+import { DuplicateItemModal, mergeDuplicateItems } from '../components/DuplicateItemModal';
 import { MASTERS } from '../../shared/masters';
 import { compressImage, DuplicateConflictModal, KtpUploadModal, MediatorGate, MediatorRegisterModal } from '../components/MediatorKit';
 import { AttachmentLink } from '../components/Lightbox';
@@ -110,6 +111,12 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
   const [vendorReg, setVendorReg] = useState<{ field: Field; idx: number | null; text: string; gid?: string } | null>(null);
   /** Popup tambah item spare part baru (Master Spare Part) dari kolom Part Number baris item */
   const [partReg, setPartReg] = useState<{ field: Field; idx: number; text: string } | null>(null);
+  /** Popup item ganda (Pengeluaran Bengkel: Item + Kategori sama): indeks baris kelompok yang sedang ditampilkan */
+  const [dupRows, setDupRows] = useState<number[] | null>(null);
+  /** Baris yang baru selesai diisi dan perlu dicek ganda */
+  const [dupProbe, setDupProbe] = useState<number | null>(null);
+  /** Kelompok ganda yang popupnya sudah ditutup; tidak ditampilkan lagi sampai isinya berubah atau pengajuan dikirim */
+  const dupDismissed = useRef('');
   const itemFields = mod.itemFields || [];
   /** Item berkelompok (Spare Part: grup per vendor dengan Nomor APR sendiri). Field grup diisi di kepala grup. */
   const grp = mod.itemGroup;
@@ -426,6 +433,39 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     return all;
   };
 
+  // ---------- item ganda (Pengeluaran Bengkel: Item + Kategori sama harus 1 baris) ----------
+  // Koreksi Super Admin atas dokumen lama tidak diblokir (sama dengan aturan server)
+  const dupGroups = useMemo(() => (editMode === 'superadmin' ? [] : duplicateItemRows(mod, items)), [editMode, mod, items]);
+  const dupSign = (rows: number[]) => JSON.stringify(rows.map((i) => [i, ...(mod.uniqueItemFields || []).map((f) => String(items[i]?.[f] ?? ''))]));
+  useEffect(() => {
+    if (dupProbe === null) return;
+    setDupProbe(null);
+    const rows = dupGroups.find((g) => g.includes(dupProbe));
+    if (rows && dupSign(rows) !== dupDismissed.current) setDupRows(rows);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dupProbe, dupGroups]);
+  const closeDup = () => {
+    if (dupRows) dupDismissed.current = dupSign(dupRows);
+    setDupRows(null);
+  };
+  const mergeDup = () => {
+    if (!dupRows) return;
+    const next = mergeDuplicateItems(items, dupRows);
+    touch();
+    setItems(next);
+    dupDismissed.current = '';
+    toast.success(`${dupRows.length} baris digabung menjadi 1 baris`);
+    // Masih ada item ganda lain: lanjutkan ke kelompok berikutnya
+    setDupRows(duplicateItemRows(mod, next)[0] || null);
+  };
+  /** Cek ganda saat isian selesai (pindah kolom), bukan saat masih mengetik */
+  const onItemBlur = (e: ReactFocusEvent, f: Field, idx: number) => {
+    if (!mod.uniqueItemFields?.includes(f.name)) return;
+    if (document.activeElement === e.target) return; // hanya pindah jendela / tab browser
+    if ((e.relatedTarget as HTMLElement | null)?.closest('button')) return; // mis. klik hapus baris
+    setDupProbe(idx);
+  };
+
   // ---------- validasi ----------
   const fieldByName = useMemo(() => Object.fromEntries(mod.headerFields.map((f) => [f.name, f])), [mod]);
   const isVisible = useCallback((name: string) => !layout.visibleWhen?.[name] || layout.visibleWhen[name](header), [layout, header]);
@@ -460,10 +500,15 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         });
       }
     }
+    for (const rows of dupGroups)
+      for (const i of rows.slice(1)) {
+        const k = `${i}:${mod.uniqueItemFields![0]}`;
+        if (!e[k]) e[k] = `Item dan Kategori sama dengan baris ${rows[0] + 1}, gabungkan jadi 1 baris`;
+      }
     // Aturan tambahan per modul (mis. Promo Bengkel: urutan tanggal, diskon, Part Number ganda)
     if (layout.check) for (const [k, msg] of Object.entries(layout.check(header, items))) if (!e[k] && (k.includes(':') || isVisible(k))) e[k] = msg;
     return e;
-  }, [cabangId, header, items, mod, itemFields, rowFields, groups, groupFieldSet, isRequired, layout, isVisible]);
+  }, [cabangId, header, items, mod, itemFields, rowFields, groups, groupFieldSet, isRequired, layout, isVisible, dupGroups]);
   const errCount = Object.keys(errors).length;
   const showErr = (k: string) => (tried ? errors[k] : undefined);
   const badItemRows = new Set(Object.keys(errors).filter((k) => /^\d+:/.test(k)).map((k) => Number(k.split(':')[0])));
@@ -540,6 +585,10 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     }
     if (submit && errCount) {
       setTried(true);
+      if (dupGroups.length) {
+        setDupRows(dupGroups[0]);
+        return;
+      }
       toast.error(`Masih ada ${errCount} isian yang perlu dilengkapi`);
       setTimeout(() => document.querySelector('[data-err="1"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
       return;
@@ -804,17 +853,20 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
     }
     const dupErr = f.name === 'no_invoice' && it.no_invoice && dupNos.has(String(it.no_invoice).trim());
     return (
-      <div data-err={err ? '1' : undefined} title={err ? `${f.label} wajib diisi` : dupErr ? 'Invoice sudah pernah diklaim' : undefined}>
+      <div data-err={err ? '1' : undefined} onBlur={(e) => onItemBlur(e, f, idx)} title={err ? err : dupErr ? 'Invoice sudah pernah diklaim' : undefined}>
         <FieldInput
           field={f}
           value={v}
           invalid={!!err || !!dupErr}
           onChange={(x) => setI(idx, { [f.name]: x })}
-          onPick={(row) => pickFill(f.fill, row, (p) => setI(idx, p))}
+          onPick={(row) => {
+            pickFill(f.fill, row, (p) => setI(idx, p));
+            if (mod.uniqueItemFields?.includes(f.name)) setDupProbe(idx);
+          }}
           {...vendorCreate(f, idx)}
           {...partCreate(f, idx)}
         />
-        {!compact && err && <div className="mt-0.5 text-[11px] text-red-600">Wajib diisi</div>}
+        {!compact && err && <div className="mt-0.5 text-[11px] text-red-600">{err.endsWith('wajib diisi') ? 'Wajib diisi' : err}</div>}
         {!compact && dupErr && <div className="mt-0.5 text-[11px] text-red-600">Invoice sudah pernah diklaim</div>}
       </div>
     );
@@ -1477,6 +1529,9 @@ export default function DocFormPage({ moduleKey }: { moduleKey: ModuleKey }) {
         </div>
       </div>
 
+      {mod.uniqueItemFields && (
+        <DuplicateItemModal rows={dupRows} items={items} itemFields={itemFields} onChange={setI} onClose={closeDup} onMerge={mergeDup} />
+      )}
       <PartRegisterModal open={!!partReg} initialPartNumber={partReg?.text || ''} onClose={() => setPartReg(null)} onSaved={onPartSaved} />
       <VendorRegisterModal
         open={!!vendorReg}
