@@ -3,11 +3,13 @@
 // ditampilkan terpisah, yang ditolak tidak dihitung.
 import type { ModuleKey } from './config.js';
 
-export type ReportModule = Extract<ModuleKey, 'sparepart' | 'mediator' | 'service_activity'>;
-export const REPORT_MODULES: ReportModule[] = ['sparepart', 'mediator', 'service_activity'];
+export type ReportModule = Extract<ModuleKey, 'workshop' | 'third_party' | 'sparepart' | 'mediator' | 'service_activity' | 'cancel_invoice'>;
+export const REPORT_MODULES: ReportModule[] = ['workshop', 'third_party', 'sparepart', 'mediator', 'service_activity', 'cancel_invoice'];
 
 /** Capaian revenue kegiatan servis di bawah angka ini (%) masuk Perlu Perhatian */
 export const MIN_CAPAIAN = 80;
+/** Kategori pengeluaran bengkel yang naik lebih dari angka ini (%) dibanding periode sebelumnya masuk Perlu Perhatian */
+export const MAX_KENAIKAN = 25;
 
 type Row = Record<string, any>;
 export type Fmt = 'text' | 'money' | 'number' | 'percent' | 'date';
@@ -104,6 +106,258 @@ const flag = (r: Row, masalah: string, keterangan: string): Row => ({
 const rp = (v: unknown) => `Rp ${n(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
 const docCount = (rows: Row[]) => new Set(rows.map((r) => r.doc_id)).size;
 const waitingOf = (rows: Row[], f: string) => ({ docs: docCount(rows), total: sum(rows, f) });
+
+// ------------------------------------------------------------------ Pengeluaran Bengkel
+const kategoriOf = (it: Row) => t(it.nama_kategori) || '(Tanpa kategori)';
+const uniqueSorted = (xs: string[]) => [...new Set(xs)].sort((a, b) => a.localeCompare(b));
+
+export const workshopCategories = (data: ReportData) => uniqueSorted(join(data).map(kategoriOf));
+
+function workshop(data: ReportData, kategori: string, before: ReportData | null): ReportResult {
+  const prep = (d: ReportData) =>
+    join(d)
+      .map((it): Row => ({ ...it, kategori: kategoriOf(it) }))
+      .filter((it) => !kategori || it.kategori === kategori);
+  const all = prep(data);
+  const done = all.filter(isDone);
+  const old = before ? prep(before).filter(isDone) : [];
+  const total = sum(done, 'subtotal');
+
+  const kiniSet = new Set(done);
+  const rekap = groupBy([...done, ...old], (x) => x.kategori)
+    .map((g) => {
+      const cur = g.filter((x) => kiniSet.has(x));
+      const kini = sum(cur, 'subtotal');
+      const lalu = sum(g, 'subtotal') - kini;
+      return { no_akun: t(g[0].no_akun), kategori: g[0].kategori, item: cur.length, kini, lalu: r2(lalu), selisih: r2(kini - lalu), porsi: pct(kini, total) };
+    })
+    .sort((a, b) => b.kini - a.kini || b.lalu - a.lalu);
+
+  // Satu kolom per kategori, satu baris per cabang
+  const kategoris = rekap.filter((r) => r.item).map((r) => r.kategori);
+  const perCabang = groupBy(done, (x) => t(x.cabang_name))
+    .map((g) => ({
+      cabang_name: g[0].cabang_name,
+      ...Object.fromEntries(kategoris.map((k, i) => [`k${i}`, sum(g.filter((x) => x.kategori === k), 'subtotal')])),
+      total: sum(g, 'subtotal'),
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  const attention: Row[] = [];
+  for (const r of rekap) {
+    const naik = r.lalu > 0 ? pct(r.selisih, r.lalu)! : 0;
+    if (naik > MAX_KENAIKAN) attention.push({ masalah: `Kategori naik lebih dari ${MAX_KENAIKAN}%`, keterangan: `${r.kategori}: ${rp(r.lalu)} menjadi ${rp(r.kini)} (naik ${naik.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%)` });
+  }
+  const itemKey = (x: Row) => [x.doc.cabang_id, t(x.tanggal_transaksi).slice(0, 10), t(x.item_keterangan).toUpperCase().replace(/\s+/g, ' ')].join('|');
+  for (const g of groupBy(all, itemKey)) {
+    const docs = groupBy(g, (x) => String(x.doc_id)).map(([x]) => x);
+    if (docs.length > 1) for (const x of docs) attention.push(flag(x, 'Item sama di beberapa pengajuan', `${x.item_keterangan} ${rp(x.subtotal)}, juga di ${docs.filter((y) => y !== x).map((y) => y.no_dokumen).join(', ')}`));
+  }
+
+  const banding: ReportCol[] = before
+    ? [{ key: 'lalu', label: 'Periode Sebelumnya', fmt: 'money', total: 'sum' }, { key: 'selisih', label: 'Selisih', fmt: 'money', total: 'sum' }]
+    : [];
+  return {
+    kpis: [
+      { label: 'Total pengeluaran', value: total, fmt: 'money' },
+      { label: 'Pengajuan', value: docCount(done), fmt: 'number' },
+      { label: 'Item', value: done.length, fmt: 'number' },
+      { label: 'Rata-rata per pengajuan', value: ratio(total, docCount(done)), fmt: 'money' },
+    ],
+    waiting: waitingOf(all.filter(isWaiting), 'subtotal'),
+    sheets: [
+      {
+        key: 'rekap',
+        title: 'Rekap Kategori',
+        cols: [
+          { key: 'kategori', label: 'Kategori' },
+          { key: 'no_akun', label: 'No. Akun' },
+          { key: 'item', label: 'Item', fmt: 'number', total: 'sum' },
+          { key: 'kini', label: 'Periode Ini', fmt: 'money', total: 'sum' },
+          ...banding,
+          { key: 'porsi', label: 'Porsi %', fmt: 'percent', total: (rows) => pct(sum(rows, 'kini'), total) },
+        ],
+        rows: rekap,
+      },
+      {
+        key: 'cabang',
+        title: 'Per Cabang',
+        cols: [
+          { key: 'cabang_name', label: 'Cabang' },
+          { key: 'total', label: 'Total', fmt: 'money', total: 'sum' },
+          ...kategoris.map((k, i): ReportCol => ({ key: `k${i}`, label: k, fmt: 'money', total: 'sum' })),
+        ],
+        rows: perCabang,
+      },
+    ],
+    detail: {
+      key: 'rincian',
+      title: 'Rincian',
+      cols: [
+        ...DOC_COLS,
+        { key: 'tanggal_transaksi', label: 'Tgl Transaksi', fmt: 'date' },
+        { key: 'item_keterangan', label: 'Item' },
+        { key: 'kategori', label: 'Kategori' },
+        { key: 'no_akun', label: 'No. Akun' },
+        { key: 'qty', label: 'Qty', fmt: 'number' },
+        { key: 'harga', label: 'Harga', fmt: 'money' },
+        { key: 'subtotal', label: 'Subtotal', fmt: 'money', total: 'sum' },
+        { key: 'catatan', label: 'Catatan', hidden: true },
+        STATUS_COL,
+      ],
+      rows: all,
+    },
+    attention: attentionSheet(attention),
+  };
+}
+
+// ------------------------------------------------------------------ Jasa Pihak Ke-3
+const jasaVendor = (it: Row) => (t(it.nama_vendor) || '(Tanpa vendor)').toUpperCase().replace(/\s+/g, ' ');
+
+export const thirdPartyVendors = (data: ReportData) => uniqueSorted(join(data).map(jasaVendor));
+
+function thirdParty(data: ReportData, vendor: string): ReportResult {
+  const all = join(data)
+    .map((it): Row => {
+      // Item tanpa harga jual tidak ikut dihitung dalam margin
+      const berjual = n(it.subtotal_jual) > 0;
+      const margin = berjual ? r2(n(it.subtotal_jual) - n(it.subtotal_beli)) : null;
+      return { ...it, vendor: jasaVendor(it), margin, margin_persen: berjual ? pct(margin!, n(it.subtotal_jual)) : null };
+    })
+    .filter((it) => !vendor || it.vendor === vendor);
+  const done = all.filter(isDone);
+  const measureJasa = (rows: Row[]) => {
+    const jual = sum(rows, 'subtotal_jual');
+    const margin = sum(rows, 'margin');
+    return { pekerjaan: rows.length, beli: sum(rows, 'subtotal_beli'), jual, margin, margin_persen: pct(margin, jual) };
+  };
+  const rekap = groupBy(done, (x) => x.vendor)
+    .map((g) => ({ vendor: g[0].vendor, ...measureJasa(g) }))
+    .sort((a, b) => b.beli - a.beli);
+  const total = measureJasa(done);
+
+  const attention: Row[] = [];
+  for (const x of all) {
+    if (x.margin === null) attention.push(flag(x, 'Harga jual kosong', `${x.item_pekerjaan}, vendor ${x.vendor}, beli ${rp(x.subtotal_beli)}`));
+    else if (x.margin < 0) attention.push(flag(x, 'Harga jual di bawah harga beli', `${x.item_pekerjaan}: jual ${rp(x.subtotal_jual)}, beli ${rp(x.subtotal_beli)}`));
+    if (!t(x.no_work_order)) attention.push(flag(x, 'No. WO kosong', `${x.item_pekerjaan}, vendor ${x.vendor}`));
+  }
+
+  return {
+    kpis: [
+      { label: 'Total beli', value: total.beli, fmt: 'money' },
+      { label: 'Total jual', value: total.jual, fmt: 'money' },
+      { label: 'Margin', value: total.margin, fmt: 'money' },
+      { label: 'Margin %', value: total.margin_persen, fmt: 'percent' },
+    ],
+    waiting: waitingOf(all.filter(isWaiting), 'subtotal_beli'),
+    sheets: [
+      {
+        key: 'rekap',
+        title: 'Rekap Vendor',
+        note: 'Margin % dihitung dari harga jual. Item tanpa harga jual masuk Total Beli, tetapi tidak dihitung dalam margin.',
+        cols: [
+          { key: 'vendor', label: 'Vendor' },
+          { key: 'pekerjaan', label: 'Pekerjaan', fmt: 'number', total: 'sum' },
+          { key: 'beli', label: 'Total Beli', fmt: 'money', total: 'sum' },
+          { key: 'jual', label: 'Total Jual', fmt: 'money', total: 'sum' },
+          { key: 'margin', label: 'Margin', fmt: 'money', total: 'sum' },
+          { key: 'margin_persen', label: 'Margin %', fmt: 'percent', total: (rows) => pct(sum(rows, 'margin'), sum(rows, 'jual')) },
+        ],
+        rows: rekap,
+      },
+    ],
+    detail: {
+      key: 'rincian',
+      title: 'Rincian',
+      cols: [
+        ...DOC_COLS,
+        { key: 'tanggal_transaksi', label: 'Tgl Transaksi', fmt: 'date' },
+        { key: 'no_work_order', label: 'No. WO' },
+        { key: 'no_polisi', label: 'No. Polisi' },
+        { key: 'item_pekerjaan', label: 'Pekerjaan' },
+        { key: 'vendor', label: 'Vendor' },
+        { key: 'subtotal_beli', label: 'Beli', fmt: 'money', total: 'sum' },
+        { key: 'subtotal_jual', label: 'Jual', fmt: 'money', total: 'sum' },
+        { key: 'margin', label: 'Margin', fmt: 'money', total: 'sum' },
+        { key: 'margin_persen', label: 'Margin %', fmt: 'percent', total: (rows) => pct(sum(rows, 'margin'), sum(rows, 'subtotal_jual')) },
+        STATUS_COL,
+      ],
+      rows: all,
+    },
+    attention: attentionSheet(attention),
+  };
+}
+
+// ------------------------------------------------------------------ Cancel Invoice
+const alasanOf = (d: Row) => (t(d.alasan_cancel) || '(Tanpa alasan)').toUpperCase().replace(/\s+/g, ' ');
+
+export const cancelReasons = (data: ReportData) => uniqueSorted(data.docs.map(alasanOf));
+
+function cancelInvoice(data: ReportData, alasan: string): ReportResult {
+  const all = data.docs
+    .filter((d) => isDone(d) || isWaiting(d))
+    .map((d): Row => ({ ...d, doc_id: d.id, tanggal: d.tanggal_dokumen, alasan: alasanOf(d) }))
+    .filter((d) => !alasan || d.alasan === alasan);
+  const done = all.filter(isDone);
+  const nominal = sum(done, 'amount');
+  const diganti = (rows: Row[]) => rows.filter((d) => t(d.no_invoice_pengganti)).length;
+  const ukur = (g: Row[]) => ({ jumlah: g.length, nominal: sum(g, 'amount'), porsi: pct(sum(g, 'amount'), nominal), sudah: diganti(g), belum: g.length - diganti(g) });
+  const cols: ReportCol[] = [
+    { key: 'jumlah', label: 'Jumlah', fmt: 'number', total: 'sum' },
+    { key: 'nominal', label: 'Nominal', fmt: 'money', total: 'sum' },
+    { key: 'porsi', label: 'Porsi Nominal %', fmt: 'percent', total: (rows) => pct(sum(rows, 'nominal'), nominal) },
+    { key: 'sudah', label: 'Sudah Diganti', fmt: 'number', total: 'sum' },
+    { key: 'belum', label: 'Belum Diganti', fmt: 'number', total: 'sum' },
+  ];
+  const urut = (a: Row, b: Row) => b.nominal - a.nominal || b.jumlah - a.jumlah;
+
+  return {
+    kpis: [
+      { label: 'Invoice dibatalkan', value: done.length, fmt: 'number' },
+      { label: 'Nominal dibatalkan', value: nominal, fmt: 'money' },
+      { label: 'Belum ada pengganti', value: done.length - diganti(done), fmt: 'number' },
+      { label: 'Rata-rata per invoice', value: ratio(nominal, done.length), fmt: 'money' },
+    ],
+    waiting: waitingOf(all.filter(isWaiting), 'amount'),
+    sheets: [
+      {
+        key: 'rekap',
+        title: 'Rekap Alasan',
+        cols: [{ key: 'alasan', label: 'Alasan' }, ...cols],
+        rows: groupBy(done, (d) => d.alasan).map((g) => ({ alasan: g[0].alasan, ...ukur(g) })).sort(urut),
+      },
+      {
+        key: 'pengaju',
+        title: 'Per Cabang & Pengaju',
+        cols: [{ key: 'cabang_name', label: 'Cabang' }, { key: 'nama_admin', label: 'Pengaju' }, ...cols],
+        rows: groupBy(done, (d) => `${d.cabang_id}|${t(d.nama_admin).toUpperCase()}`).map((g) => ({ cabang_name: g[0].cabang_name, nama_admin: g[0].nama_admin, ...ukur(g) })).sort(urut),
+      },
+    ],
+    detail: {
+      key: 'rincian',
+      title: 'Rincian',
+      cols: [
+        { key: 'no_dokumen', label: 'No. Pengajuan' },
+        { key: 'cabang_name', label: 'Cabang' },
+        { key: 'tanggal', label: 'Tgl Invoice', fmt: 'date' },
+        { key: 'finished_at', label: 'Tgl Selesai', fmt: 'date' },
+        { key: 'no_invoice', label: 'No. Invoice' },
+        { key: 'no_invoice_2', label: 'No. Invoice 2', hidden: true },
+        { key: 'no_invoice_pengganti', label: 'No. Invoice Pengganti' },
+        { key: 'no_work_order', label: 'No. WO' },
+        { key: 'nama_konsumen', label: 'Konsumen' },
+        { key: 'no_polisi', label: 'No. Polisi' },
+        { key: 'alasan', label: 'Alasan' },
+        { key: 'nama_admin', label: 'Pengaju' },
+        { key: 'amount', label: 'Nominal', fmt: 'money', total: 'sum' },
+        STATUS_COL,
+      ],
+      rows: all,
+    },
+    attention: attentionSheet(done.filter((d) => !t(d.no_invoice_pengganti)).map((d) => flag(d, 'Belum ada invoice pengganti', `Invoice ${d.no_invoice}, ${rp(d.amount)}, diajukan ${d.nama_admin}`))),
+  };
+}
 
 // ------------------------------------------------------------------ Pembelian Spare Part
 const vendorOf = (it: Row) => t(it.supplier) || t(it.doc.supplier) || '(Tanpa vendor)';
@@ -445,8 +699,14 @@ function serviceActivity(data: ReportData, kategori: string): ReportResult {
   };
 }
 
-/** `extra` = filter khas modul: vendor (Spare Part), metode pembayaran (Fee Mediator), kategori kegiatan (Kegiatan Servis). */
-export function buildReport(module: ReportModule, data: ReportData, extra = ''): ReportResult {
+/**
+ * `extra` = filter khas modul (kategori, vendor, metode pembayaran, kategori kegiatan, atau alasan cancel).
+ * `before` = data periode sebelumnya, untuk rekap yang membandingkan dua periode.
+ */
+export function buildReport(module: ReportModule, data: ReportData, extra = '', before: ReportData | null = null): ReportResult {
+  if (module === 'workshop') return workshop(data, extra, before);
+  if (module === 'third_party') return thirdParty(data, extra);
+  if (module === 'cancel_invoice') return cancelInvoice(data, extra);
   if (module === 'sparepart') return sparepart(data, extra);
   if (module === 'mediator') return mediator(data, extra);
   return serviceActivity(data, extra);
