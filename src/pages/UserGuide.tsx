@@ -58,9 +58,9 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
         ],
       },
       {
-        title: 'Rincian Pengeluaran (satu baris per nota)',
+        title: 'Rincian Pengeluaran (satu baris per Item + Kategori)',
         rows: [
-          ['Tgl Transaksi', 'Tanggal pada nota.', true],
+          ['Tgl Transaksi', 'Tanggal pada nota. Untuk gabungan beberapa nota, pakai tanggal nota terakhir.', true],
           ['Item / Keterangan', 'Pilih dari Master Item atau ketik bebas. Huruf otomatis kapital.', true],
           ['Kategori', 'Pilih kategori pengeluaran. No. Akun terisi otomatis dari kategori.', true],
           ['Qty dan Harga', 'Subtotal dihitung otomatis (Qty × Harga).', true],
@@ -69,7 +69,10 @@ const GUIDES: Record<ModuleKey, ModuleGuide> = {
       },
     ],
     attachment: 'Lampiran Bukti bersifat opsional: satu file foto nota (otomatis dikompres di bawah 150 KB) atau PDF maksimal 5 MB. Sangat disarankan agar Kepala Bengkel dan Service Manager bisa memeriksa.',
-    rules: ['Grand Total = jumlah subtotal semua baris yang disetujui Kepala Bengkel.'],
+    rules: [
+      'Item dan Kategori yang sama hanya boleh 1 baris. Contoh: 5 nota ONGKIR dijumlahkan, lalu diinput 1 baris dengan nominal total semua nota. Jika terinput dobel, muncul popup dengan tombol "Gabungkan jadi 1 baris".',
+      'Grand Total = jumlah subtotal semua baris yang disetujui Kepala Bengkel.',
+    ],
     print: 'Tombol Cetak di detail dokumen membuka formulir resmi lengkap dengan tanda tangan digital approver.',
   },
   third_party: {
@@ -401,6 +404,10 @@ const FAQ: { q: string; a: ReactNode }[] = [
   {
     q: '"Masih ada N isian yang perlu dilengkapi"',
     a: 'Isian wajib yang kosong ditandai merah. Ringkasan di bagian bawah form (klik untuk detail) menunjukkan bagian mana yang belum lengkap.',
+  },
+  {
+    q: '"Item dan Kategori sama"',
+    a: 'Di Deklarasi Pengeluaran Bengkel, Item dan Kategori yang sama cukup 1 baris. Klik "Gabungkan jadi 1 baris" di popup agar nominalnya dijumlahkan otomatis, atau ubah Item / Kategori bila memang pengeluaran yang berbeda.',
   },
   {
     q: '"Pengajuan sudah ditandatangani Kepala Bengkel dan tidak dapat diubah lagi"',
